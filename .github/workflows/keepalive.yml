@@ -1,0 +1,22 @@
+name: Supabase Keep-alive
+
+on:
+  schedule:
+    - cron: '0 12 * * *'   # Todos los días a las 12:00 UTC (9 AM Argentina)
+  workflow_dispatch:        # También se puede correr manualmente
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase - territorios
+        run: |
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+            "https://zywwdpycovrrigtchldg.supabase.co/rest/v1/visit_entries?select=id&limit=1" \
+            -H "apikey: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}" \
+            -H "Authorization: Bearer ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}")
+          echo "Supabase respondió con código HTTP: $STATUS"
+          if [ "$STATUS" != "200" ]; then
+            echo "ERROR: Supabase no respondió 200"
+            exit 1
+          fi
