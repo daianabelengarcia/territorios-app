@@ -43,7 +43,7 @@ async function fetchImageBuffer(url: string): Promise<ArrayBuffer | null> {
   }
 }
 
-async function imagesParagraphs(images: string[]): Promise<(Paragraph | ImageRun)[]> {
+async function imagesParagraphs(images: string[]): Promise<Paragraph[]> {
   if (!images?.length) return [];
   const result: Paragraph[] = [];
 
@@ -100,6 +100,10 @@ async function entrySection(entry: VisitEntry, mapType: MapType, index: number, 
       spacing: { before: index === 0 ? 0 : 320, after: 120 },
     }),
     field(mapType === 'argentina' ? 'Provincia' : 'Partido', entry.territoryName),
+    ...(mapType === 'argentina' || entry.territoryId === 'caba'
+      ? [field('Departamento / Partido', entry.departamento ?? '')]
+      : []),
+    field('Localidad / Ciudad', entry.localidad ?? ''),
     field('Categoría', cats),
     field('Fecha', formatDate(entry.visitDate)),
     field('Contacto', entry.contact),

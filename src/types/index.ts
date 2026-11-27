@@ -65,6 +65,10 @@ export interface VisitEntry {
   organization: string;
   notes: string;
   images: string[];           // Links firmados (temporales) a fotos en Supabase Storage
+  departamentoId: string;     // id Georef/INDEC del departamento, partido o comuna ('' si no se eligió)
+  departamento: string;       // nombre oficial del departamento ('' si no se eligió)
+  localidadId: string;        // id Georef/INDEC de la localidad ('' si no se eligió)
+  localidad: string;          // nombre oficial de la localidad ('' si no se eligió)
   createdAt: string;          // ISO timestamp
 }
 

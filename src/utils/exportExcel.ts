@@ -27,14 +27,14 @@ function buildCSV(allEntries: Record<string, VisitEntry[]>, mapType: MapType): {
   const fileName = `Territorios_${label}_${timestamp}.csv`;
 
   const colName = mapType === 'argentina' ? 'Provincia' : 'Partido';
-  const header = [colName, 'Categoría', 'Fecha', 'Contacto', 'Organización', 'Notas']
+  const header = [colName, 'Departamento / Partido', 'Localidad / Ciudad', 'Categoría', 'Fecha', 'Contacto', 'Organización', 'Notas']
     .map(esc).join(',');
 
   const rows: string[] = [];
   for (const entries of Object.values(allEntries)) {
     for (const e of entries) {
       rows.push(
-        [e.territoryName, categoryLabel(e), formatDate(e.visitDate), e.contact, e.organization, e.notes]
+        [e.territoryName, e.departamento ?? '', e.localidad ?? '', categoryLabel(e), formatDate(e.visitDate), e.contact, e.organization, e.notes]
           .map(esc).join(',')
       );
     }

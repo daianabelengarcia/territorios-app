@@ -7,6 +7,8 @@ import {
 import { VisitEntry, Category, CATEGORY_COLORS, MapType, getCategoriesForMap } from '../types';
 import { generateEntryId, uploadImage } from '../storage/database';
 import { exportEntryToWord, exportTerritoryToWord } from '../utils/exportToWord';
+import SearchableSelect from './SearchableSelect';
+import { GeoItem, territorioGeo, localidadesDe } from '../data/territorioGeo';
 
 interface Props {
   visible: boolean;
@@ -99,6 +101,9 @@ function EntryCard({
 }: { entry: VisitEntry; mapType: MapType; onEdit: () => void; onExportWord: () => void; onOpenLightbox?: (url: string) => void }) {
   const firstCat = entry.categories?.[0];
   const col = (firstCat && CATEGORY_COLORS[firstCat]) ?? FALLBACK_COL;
+  // En los mapas de partidos el departamento es el mismo territorio: se muestra solo la localidad
+  const mostrarDepto = mapType === 'argentina' || entry.territoryId === 'caba';
+  const lugar = [mostrarDepto ? entry.departamento : '', entry.localidad].filter(Boolean).join(' · ');
   return (
     <TouchableOpacity style={styles.card} onPress={onEdit} activeOpacity={0.75}>
       <View style={[styles.cardAccent, { backgroundColor: col.fill }]} />
@@ -121,6 +126,7 @@ function EntryCard({
             <Text style={styles.cardDate}>{fmt(entry.visitDate)}</Text>
           ) : null}
         </View>
+        {lugar ? <Text style={styles.cardPlace} numberOfLines={1}>📍 {lugar}</Text> : null}
         {entry.contact ? <Text style={styles.cardContact}>{entry.contact}</Text> : null}
         {entry.organization ? <Text style={styles.cardOrg}>{entry.organization}</Text> : null}
         {entry.notes ? (
@@ -156,6 +162,7 @@ export default function InfoModal({
   visible, featureId, featureName, mapType, entries, onSave, onDelete, onClose,
 }: Props) {
   const availableCategories = getCategoriesForMap(mapType);
+  const geo = React.useMemo(() => territorioGeo(mapType, featureId), [mapType, featureId]);
 
   const [view, setView] = useState<'list' | 'form'>('list');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -182,6 +189,20 @@ export default function InfoModal({
   const [uploadingImage, setUploadingImage] = useState(false);
   const [lightboxUri, setLightboxUri] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [departamento, setDepartamento] = useState<GeoItem | null>(null);
+  const [localidad, setLocalidad]       = useState<GeoItem | null>(null);
+
+  // Departamento efectivo: el elegido, o el partido tocado en los mapas de Bs. As. / AMBA
+  const deptoActual = geo.departamentoFijo ?? departamento;
+  const opcionesLocalidad = React.useMemo(() => localidadesDe(deptoActual?.[0]), [deptoActual?.[0]]);
+  // Si el partido tiene una sola localidad, se completa sola y no se muestra el selector
+  const localidadUnica = geo.departamentoFijo && opcionesLocalidad.length === 1 ? opcionesLocalidad[0] : null;
+  const mostrarSelectorLocalidad = geo.departamentos !== null || opcionesLocalidad.length > 1;
+
+  function elegirDepartamento(item: GeoItem | null) {
+    if (item?.[0] !== departamento?.[0]) setLocalidad(null);
+    setDepartamento(item);
+  }
 
   useEffect(() => {
     if (visible) setView('list');
@@ -203,6 +224,8 @@ export default function InfoModal({
     setOrganization('');
     setNotes('');
     setImages([]);
+    setDepartamento(null);
+    setLocalidad(null);
     setView('form');
   }
 
@@ -220,6 +243,8 @@ export default function InfoModal({
     setOrganization(entry.organization);
     setNotes(entry.notes);
     setImages(entry.images ?? []);
+    setDepartamento(entry.departamentoId ? [entry.departamentoId, entry.departamento] : null);
+    setLocalidad(entry.localidadId ? [entry.localidadId, entry.localidad] : null);
     setView('form');
   }
 
@@ -290,6 +315,7 @@ export default function InfoModal({
 
   function handleSave() {
     const cats = selectedCategories.length > 0 ? selectedCategories : [availableCategories[0]];
+    const loc = localidadUnica ?? localidad;
     const entry: VisitEntry = {
       entryId:        editingId ?? generateEntryId(),
       territoryId:    featureId,
@@ -302,6 +328,10 @@ export default function InfoModal({
       organization,
       notes,
       images,
+      departamentoId: deptoActual?.[0] ?? '',
+      departamento:   deptoActual?.[1] ?? '',
+      localidadId:    loc?.[0] ?? '',
+      localidad:      loc?.[1] ?? '',
       createdAt:      editingId
         ? (entries.find(e => e.entryId === editingId)?.createdAt ?? new Date().toISOString())
         : new Date().toISOString(),
@@ -478,6 +508,36 @@ export default function InfoModal({
                   keyboardType="numeric"
                   maxLength={10}
                 />
+
+                {/* Departamento / localidad (listas oficiales Georef) */}
+                {geo.departamentos !== null && (
+                  <>
+                    <Text style={styles.fieldLabel}>{geo.labelDepartamento}</Text>
+                    <SearchableSelect
+                      title={`${geo.labelDepartamento} - ${featureName}`}
+                      placeholder="Elegir de la lista (opcional)"
+                      options={geo.departamentos}
+                      value={departamento}
+                      onChange={elegirDepartamento}
+                    />
+                  </>
+                )}
+                {mostrarSelectorLocalidad && (
+                  <>
+                    <Text style={styles.fieldLabel}>{geo.labelLocalidad}</Text>
+                    <SearchableSelect
+                      title={`${geo.labelLocalidad} - ${deptoActual?.[1] ?? featureName}`}
+                      placeholder="Elegir de la lista (opcional)"
+                      options={opcionesLocalidad}
+                      value={localidad}
+                      onChange={setLocalidad}
+                      disabled={!deptoActual || opcionesLocalidad.length === 0}
+                      disabledText={!deptoActual
+                        ? `Primero elegí ${geo.labelDepartamento === 'Comuna' ? 'la comuna' : geo.labelDepartamento === 'Partido' ? 'el partido' : 'el departamento'}`
+                        : 'Sin localidades en la lista oficial'}
+                    />
+                  </>
+                )}
 
                 {/* Contact */}
                 <Text style={styles.fieldLabel}>Contacto</Text>
@@ -684,6 +744,7 @@ const styles = StyleSheet.create({
   chipText: { fontSize: 10, fontWeight: '700' },
   moreChips: { fontSize: 10, color: C.muted, alignSelf: 'center' },
   cardDate: { fontSize: 11, color: C.muted, flexShrink: 0 },
+  cardPlace: { fontSize: 12, fontWeight: '600', color: C.secondary, marginBottom: 2 },
   cardContact: { fontSize: 13, fontWeight: '600', color: C.text, marginBottom: 1 },
   cardOrg: { fontSize: 12, color: C.muted, marginBottom: 2 },
   cardNotes: { fontSize: 12, color: C.muted, lineHeight: 17 },

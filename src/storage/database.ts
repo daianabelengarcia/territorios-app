@@ -16,6 +16,11 @@ import { Platform } from 'react-native';
  */
 
 /*
+ * Departamento / localidad oficiales (Georef): ver
+ * supabase/migrations/20261126120000_departamento_localidad.sql
+ */
+
+/*
  * SQL para crear la tabla articles en Supabase:
  *
  * CREATE TABLE articles (
@@ -109,7 +114,7 @@ export async function saveEntry(entry: VisitEntry): Promise<void> {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('No autenticado');
 
-  const { error } = await supabase.from('visit_entries').upsert({
+  const fila: Record<string, unknown> = {
     entry_id:       entry.entryId,
     user_id:        user.id,
     territory_id:   entry.territoryId,
@@ -123,7 +128,20 @@ export async function saveEntry(entry: VisitEntry): Promise<void> {
     notes:          entry.notes,
     images:         (entry.images ?? []).map(urlCanonica).join(','),
     created_at:     entry.createdAt,
-  }, { onConflict: 'entry_id' });
+    departamento_id: entry.departamentoId || null,
+    departamento:    entry.departamento || null,
+    localidad_id:    entry.localidadId || null,
+    localidad:       entry.localidad || null,
+  };
+
+  let { error } = await supabase.from('visit_entries').upsert(fila, { onConflict: 'entry_id' });
+
+  // Si todavía no se corrió la migración de departamento/localidad, guardar sin esas columnas
+  if (error && error.code === 'PGRST204' && /departamento|localidad/.test(error.message ?? '')) {
+    console.warn('Faltan las columnas departamento/localidad en visit_entries: se guarda sin ellas.');
+    const { departamento_id, departamento, localidad_id, localidad, ...resto } = fila;
+    ({ error } = await supabase.from('visit_entries').upsert(resto, { onConflict: 'entry_id' }));
+  }
 
   if (error) throw error;
 }
@@ -181,6 +199,11 @@ export async function getAllEntries(
         ? (row.images as string).split(',').map((s: string) => s.trim()).filter(Boolean).map(paraMostrar)
         : [],
       createdAt:      row.created_at,
+      // Columnas nuevas: pueden no existir o venir en null en filas viejas
+      departamentoId: row.departamento_id ?? '',
+      departamento:   row.departamento ?? '',
+      localidadId:    row.localidad_id ?? '',
+      localidad:      row.localidad ?? '',
     };
     if (!result[entry.territoryId]) result[entry.territoryId] = [];
     result[entry.territoryId].push(entry);
