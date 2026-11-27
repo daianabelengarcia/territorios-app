@@ -76,7 +76,9 @@ export async function uploadImage(uri: string, entryId: string): Promise<string>
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('No autenticado');
 
-  const ext = uri.split('.').pop()?.split('?')[0]?.toLowerCase() || 'jpg';
+  // En web la uri es blob:https://... y no trae extensión: se usa jpg
+  const cand = uri.split('.').pop()?.split('?')[0]?.toLowerCase() ?? '';
+  const ext = /^[a-z0-9]{2,5}$/.test(cand) ? cand : 'jpg';
   const filename = `${user.id}/${entryId}/${Date.now()}.${ext}`;
 
   let blob: Blob;
