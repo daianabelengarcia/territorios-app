@@ -64,7 +64,7 @@ export interface VisitEntry {
   contact: string;
   organization: string;
   notes: string;
-  images: string[];           // URLs públicas en Supabase Storage
+  images: string[];           // Links firmados (temporales) a fotos en Supabase Storage
   createdAt: string;          // ISO timestamp
 }
 

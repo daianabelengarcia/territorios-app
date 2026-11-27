@@ -67,7 +67,7 @@ export default function AuthScreen() {
 
         {/* Card */}
         <View style={styles.card}>
-          {/* Tabs */}
+          {/* Solo ingreso: las cuentas las crea la coordinación desde Supabase */}
           <View style={styles.tabs}>
             <TouchableOpacity
               style={[styles.tab, mode === 'login' && styles.tabActive]}
@@ -75,14 +75,6 @@ export default function AuthScreen() {
             >
               <Text style={[styles.tabText, mode === 'login' && styles.tabTextActive]}>
                 Iniciar sesión
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.tab, mode === 'register' && styles.tabActive]}
-              onPress={() => { setMode('register'); setError(''); }}
-            >
-              <Text style={[styles.tabText, mode === 'register' && styles.tabTextActive]}>
-                Registrarse
               </Text>
             </TouchableOpacity>
           </View>

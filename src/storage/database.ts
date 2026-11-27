@@ -9,7 +9,7 @@ import { Platform } from 'react-native';
  *
  * Crear bucket en Supabase Storage:
  *   - Nombre: entry-images
- *   - Public: true
+ *   - Public: false (privado: las fotos se ven con links temporales firmados)
  * Luego en Storage → Policies, agregar:
  *   CREATE POLICY "Users manage own images" ON storage.objects
  *     FOR ALL USING (auth.uid()::text = (storage.foldername(name))[1]);
@@ -31,12 +31,44 @@ import { Platform } from 'react-native';
  *   FOR ALL USING (auth.uid() = user_id);
  */
 
+
+// ── Imágenes privadas ────────────────────────────────────────────────────────
+// El bucket es privado. En la base se guarda siempre la URL "canónica"
+// (.../object/public/entry-images/<ruta>) como identificador estable, y para
+// mostrar se piden links firmados que vencen.
+
+const BUCKET = 'entry-images';
+const RUTA = /\/storage\/v1\/object\/(?:public|sign)\/entry-images\/([^?]+)/;
+const VIGENCIA = 60 * 60 * 12; // 12 horas
+
+function rutaDeImagen(url: string): string | null {
+  const m = RUTA.exec(url);
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
+/** Devuelve la URL canónica (sin token) para guardar en la base. */
+function urlCanonica(url: string): string {
+  const ruta = rutaDeImagen(url);
+  return ruta ? supabase.storage.from(BUCKET).getPublicUrl(ruta).data.publicUrl : url;
+}
+
+/** Cambia las URLs guardadas por links firmados para poder mostrarlas. */
+async function firmarImagenes(urls: string[]): Promise<Map<string, string>> {
+  const rutas = [...new Set(urls.map(rutaDeImagen).filter(Boolean) as string[])];
+  const mapa = new Map<string, string>();
+  if (!rutas.length) return mapa;
+  const { data, error } = await supabase.storage.from(BUCKET).createSignedUrls(rutas, VIGENCIA);
+  if (error) { console.error('Error al firmar imágenes:', error.message); return mapa; }
+  for (const d of data ?? []) if (d.path && d.signedUrl) mapa.set(d.path, d.signedUrl);
+  return mapa;
+}
+
 export function generateEntryId(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 }
 
 /**
- * Sube una imagen a Supabase Storage y devuelve la URL pública.
+ * Sube una imagen a Supabase Storage y devuelve un link firmado para mostrarla.
  * @param uri  En web: Data URL o blob URL. En mobile: file:// URI.
  * @param entryId  ID de la entrada (usado como carpeta).
  */
@@ -65,8 +97,9 @@ export async function uploadImage(uri: string, entryId: string): Promise<string>
 
   if (error) throw error;
 
-  const { data } = supabase.storage.from('entry-images').getPublicUrl(filename);
-  return data.publicUrl;
+  const { data, error: errFirma } = await supabase.storage.from(BUCKET).createSignedUrl(filename, VIGENCIA);
+  if (errFirma || !data) throw errFirma ?? new Error('No se pudo firmar la imagen');
+  return data.signedUrl;
 }
 
 /** Guarda (agrega o actualiza) una entrada en Supabase */
@@ -86,7 +119,7 @@ export async function saveEntry(entry: VisitEntry): Promise<void> {
     contact:        entry.contact,
     organization:   entry.organization,
     notes:          entry.notes,
-    images:         (entry.images ?? []).join(','),
+    images:         (entry.images ?? []).map(urlCanonica).join(','),
     created_at:     entry.createdAt,
   }, { onConflict: 'entry_id' });
 
@@ -121,6 +154,11 @@ export async function getAllEntries(
     return {};
   }
 
+  const guardadas = (data ?? []).flatMap(row =>
+    row.images ? (row.images as string).split(',').map((s: string) => s.trim()).filter(Boolean) : []);
+  const firmadas = await firmarImagenes(guardadas);
+  const paraMostrar = (url: string) => firmadas.get(rutaDeImagen(url) ?? '') ?? url;
+
   const result: Record<string, VisitEntry[]> = {};
   for (const row of data ?? []) {
     const entry: VisitEntry = {
@@ -138,7 +176,7 @@ export async function getAllEntries(
       organization:   row.organization,
       notes:          row.notes,
       images:         row.images
-        ? (row.images as string).split(',').map((s: string) => s.trim()).filter(Boolean)
+        ? (row.images as string).split(',').map((s: string) => s.trim()).filter(Boolean).map(paraMostrar)
         : [],
       createdAt:      row.created_at,
     };
