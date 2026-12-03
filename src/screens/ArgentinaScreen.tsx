@@ -8,8 +8,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { GeoFeature, VisitEntry, Category, ARGENTINA_CATEGORIES, CATEGORY_COLORS } from '../types';
 import InteractiveMap, { MapLegendNative } from '../components/InteractiveMap';
 import InfoModal from '../components/InfoModal';
+import ImportExportModal from '../components/ImportExportModal';
 import { saveEntry, deleteEntry, getAllEntries } from '../storage/database';
 import { exportToExcel } from '../utils/exportExcel';
+import { alCambiarEntradas } from '../utils/entriesEvents';
 import argentinaGeoJSON from '../data/argentina-geojson';
 
 const PRIMARY = '#003366';
@@ -24,6 +26,7 @@ export default function ArgentinaScreen() {
   const [activeFilter, setActiveFilter] = useState<Category | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
   const [selectedFeature, setSelectedFeature] = useState<GeoFeature | null>(null);
+  const [importVisible, setImportVisible] = useState(false);
   const [mapHeight, setMapHeight]     = useState(0);
   const filterScrollRef = useRef<any>(null);
 
@@ -40,10 +43,13 @@ export default function ArgentinaScreen() {
   }, []);
 
   useEffect(() => {
-    getAllEntries('argentina').then(data => {
+    const cargar = () => getAllEntries('argentina').then(data => {
       setEntries(data);
       setLoadingData(false);
     });
+    cargar();
+    // Después de importar una planilla se vuelven a cargar las actividades
+    return alCambiarEntradas(cargar);
   }, []);
 
   const handleFeaturePress = useCallback((feature: GeoFeature) => {
@@ -123,6 +129,13 @@ export default function ArgentinaScreen() {
           ? <ActivityIndicator size="small" color="#FFF" />
           : <Text style={styles.exportBtnText}>📤</Text>
         }
+      </TouchableOpacity>
+      <TouchableOpacity
+        style={[styles.exportBtn]}
+        onPress={() => setImportVisible(true)}
+        accessibilityLabel="Importar / Exportar planilla"
+      >
+        <Text style={styles.exportBtnText}>📥</Text>
       </TouchableOpacity>
     </View>
   );
@@ -205,6 +218,7 @@ export default function ArgentinaScreen() {
             </ScrollView>
           </View>
         </View>
+        <ImportExportModal visible={importVisible} onClose={() => setImportVisible(false)} />
         {selectedFeature && (
           <InfoModal
             visible={modalVisible}
@@ -253,6 +267,7 @@ export default function ArgentinaScreen() {
         <Text style={styles.hint}>Tocá una provincia para registrar actividades.</Text>
       </ScrollView>
 
+      <ImportExportModal visible={importVisible} onClose={() => setImportVisible(false)} />
       {selectedFeature && (
         <InfoModal
           visible={modalVisible}

@@ -9,8 +9,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { GeoFeature, VisitEntry, Category, AMBA_CATEGORIES, CATEGORY_COLORS } from '../types';
 import InteractiveMap, { MapLegendNative } from '../components/InteractiveMap';
 import InfoModal from '../components/InfoModal';
+import ImportExportModal from '../components/ImportExportModal';
 import { saveEntry, deleteEntry, getAllEntries } from '../storage/database';
 import { exportToExcel } from '../utils/exportExcel';
+import { alCambiarEntradas } from '../utils/entriesEvents';
 import buenosAiresGeoJSON from '../data/buenosaires-geojson';
 
 const PRIMARY = '#1A7A4A';
@@ -27,6 +29,7 @@ export default function BuenosAiresScreen() {
   const [showList, setShowList]         = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [selectedFeature, setSelectedFeature] = useState<GeoFeature | null>(null);
+  const [importVisible, setImportVisible] = useState(false);
   const [mapHeight, setMapHeight]       = useState(0);
   const filterScrollRef = useRef<any>(null);
 
@@ -43,10 +46,13 @@ export default function BuenosAiresScreen() {
   }, []);
 
   useEffect(() => {
-    getAllEntries('buenosaires').then(data => {
+    const cargar = () => getAllEntries('buenosaires').then(data => {
       setEntries(data);
       setLoadingData(false);
     });
+    cargar();
+    // Después de importar una planilla se vuelven a cargar las actividades
+    return alCambiarEntradas(cargar);
   }, []);
 
   const handleFeaturePress = useCallback((feature: GeoFeature) => {
@@ -134,6 +140,13 @@ export default function BuenosAiresScreen() {
           ? <ActivityIndicator size="small" color="#FFF" />
           : <Text style={styles.exportBtnText}>📤</Text>
         }
+      </TouchableOpacity>
+      <TouchableOpacity
+        style={[styles.exportBtn]}
+        onPress={() => setImportVisible(true)}
+        accessibilityLabel="Importar / Exportar planilla"
+      >
+        <Text style={styles.exportBtnText}>📥</Text>
       </TouchableOpacity>
     </View>
   );
@@ -260,6 +273,7 @@ export default function BuenosAiresScreen() {
             </ScrollView>
           </View>
         </View>
+        <ImportExportModal visible={importVisible} onClose={() => setImportVisible(false)} />
         {selectedFeature && (
           <InfoModal
             visible={modalVisible}
@@ -309,6 +323,7 @@ export default function BuenosAiresScreen() {
         <Text style={styles.hint}>Tocá un partido o buscalo por nombre.</Text>
       </ScrollView>
 
+      <ImportExportModal visible={importVisible} onClose={() => setImportVisible(false)} />
       {selectedFeature && (
         <InfoModal
           visible={modalVisible}

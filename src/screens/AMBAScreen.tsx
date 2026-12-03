@@ -9,8 +9,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { GeoFeature, VisitEntry, Category, AMBA_CATEGORIES, CATEGORY_COLORS } from '../types';
 import InteractiveMap, { MapLegendNative } from '../components/InteractiveMap';
 import InfoModal from '../components/InfoModal';
+import ImportExportModal from '../components/ImportExportModal';
 import { saveEntry, deleteEntry, getAllEntries } from '../storage/database';
 import { exportToExcel } from '../utils/exportExcel';
+import { alCambiarEntradas } from '../utils/entriesEvents';
 import ambaGeoJSON from '../data/amba-geojson';
 
 const PRIMARY = '#5C2D91'; // violeta AMBA
@@ -27,6 +29,7 @@ export default function AMBAScreen() {
   const [showList, setShowList]         = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [selectedFeature, setSelectedFeature] = useState<GeoFeature | null>(null);
+  const [importVisible, setImportVisible] = useState(false);
   const [mapHeight, setMapHeight]       = useState(0);
   const filterScrollRef = useRef<any>(null);
 
@@ -43,10 +46,13 @@ export default function AMBAScreen() {
   }, []);
 
   useEffect(() => {
-    getAllEntries('amba').then(data => {
+    const cargar = () => getAllEntries('amba').then(data => {
       setEntries(data);
       setLoadingData(false);
     });
+    cargar();
+    // Después de importar una planilla se vuelven a cargar las actividades
+    return alCambiarEntradas(cargar);
   }, []);
 
   const handleFeaturePress = useCallback((feature: GeoFeature) => {
@@ -135,6 +141,13 @@ export default function AMBAScreen() {
           ? <ActivityIndicator size="small" color="#FFF" />
           : <Text style={styles.exportBtnText}>📤</Text>
         }
+      </TouchableOpacity>
+      <TouchableOpacity
+        style={[styles.exportBtn, { backgroundColor: PRIMARY }]}
+        onPress={() => setImportVisible(true)}
+        accessibilityLabel="Importar / Exportar planilla"
+      >
+        <Text style={styles.exportBtnText}>📥</Text>
       </TouchableOpacity>
     </View>
   );
@@ -269,6 +282,7 @@ export default function AMBAScreen() {
           </View>
         </View>
 
+        <ImportExportModal visible={importVisible} onClose={() => setImportVisible(false)} />
         {selectedFeature && (
           <InfoModal
             visible={modalVisible}
@@ -318,6 +332,7 @@ export default function AMBAScreen() {
         <Text style={styles.hint}>Tocá un distrito o buscalo por nombre.</Text>
       </ScrollView>
 
+      <ImportExportModal visible={importVisible} onClose={() => setImportVisible(false)} />
       {selectedFeature && (
         <InfoModal
           visible={modalVisible}

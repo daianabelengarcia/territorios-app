@@ -1,53 +1,16 @@
 import { Platform } from 'react-native';
 import { VisitEntry, MapType } from '../types';
+import { csvDeEntradas, csvPlantilla, esArchivoExcel, MAPA_LABEL } from './importCsv';
 
-function esc(val: string): string {
-  if (!val) return '';
-  if (val.includes(',') || val.includes('"') || val.includes('\n')) {
-    return `"${val.replace(/"/g, '""')}"`;
-  }
-  return val;
-}
+const MIME_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-function formatDate(iso: string): string {
-  if (!iso) return '';
-  try {
-    const [y, m, d] = iso.split('-');
-    return `${d}/${m}/${y}`;
-  } catch { return iso; }
-}
-
-function categoryLabel(entry: VisitEntry): string {
-  return (entry.categories ?? []).join(' / ') || '';
-}
-
-function buildCSV(allEntries: Record<string, VisitEntry[]>, mapType: MapType): { csv: string; fileName: string } {
-  const label = mapType === 'argentina' ? 'Argentina' : 'BuenosAires';
-  const timestamp = new Date().toISOString().split('T')[0];
-  const fileName = `Territorios_${label}_${timestamp}.csv`;
-
-  const colName = mapType === 'argentina' ? 'Provincia' : 'Partido';
-  const header = [colName, 'Departamento / Partido', 'Localidad / Ciudad', 'Categoría', 'Fecha', 'Contacto', 'Organización', 'Notas']
-    .map(esc).join(',');
-
-  const rows: string[] = [];
-  for (const entries of Object.values(allEntries)) {
-    for (const e of entries) {
-      rows.push(
-        [e.territoryName, e.departamento ?? '', e.localidad ?? '', categoryLabel(e), formatDate(e.visitDate), e.contact, e.organization, e.notes]
-          .map(esc).join(',')
-      );
-    }
-  }
-
-  // BOM para que Excel abra los acentos correctamente
-  const csv = '﻿' + [header, ...rows].join('\r\n');
-  return { csv, fileName };
+function hoy(): string {
+  return new Date().toISOString().split('T')[0];
 }
 
 /** Descarga en el navegador (web) */
-function downloadOnWeb(csv: string, fileName: string): void {
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+function downloadOnWeb(data: string | Uint8Array, fileName: string, mime: string): void {
+  const blob = new Blob([data as BlobPart], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -76,15 +39,53 @@ async function shareOnMobile(csv: string, fileName: string): Promise<void> {
   });
 }
 
+/** Guarda un CSV: descarga en web, compartir en el celular */
+export async function guardarCsv(csv: string, fileName: string): Promise<void> {
+  if (Platform.OS === 'web') downloadOnWeb(csv, fileName, 'text/csv;charset=utf-8;');
+  else await shareOnMobile(csv, fileName);
+}
+
+function aplanar(allEntries: Record<string, VisitEntry[]>): VisitEntry[] {
+  return Object.values(allEntries).flat();
+}
+
+/**
+ * Exporta las actividades con el formato de la planilla (ida y vuelta: se puede
+ * editar y volver a importar). En web: .xlsx con listas desplegables; en el
+ * celular: CSV.
+ */
 export async function exportToExcel(
   allEntries: Record<string, VisitEntry[]>,
-  mapType: MapType
+  mapType: MapType | 'todos',
+  formato: 'xlsx' | 'csv' = Platform.OS === 'web' ? 'xlsx' : 'csv',
 ): Promise<void> {
-  const { csv, fileName } = buildCSV(allEntries, mapType);
+  const label = mapType === 'todos' ? 'Todos' : MAPA_LABEL[mapType].replace(/\s+/g, '');
+  const base = `Territorios_${label}_${hoy()}`;
+  const entradas = aplanar(allEntries);
 
-  if (Platform.OS === 'web') {
-    downloadOnWeb(csv, fileName);
-  } else {
-    await shareOnMobile(csv, fileName);
+  if (formato === 'xlsx' && Platform.OS === 'web') {
+    const { exportacionXlsx } = await import('./planillaXlsx');
+    downloadOnWeb(exportacionXlsx(entradas), `${base}.xlsx`, MIME_XLSX);
+    return;
   }
+  await guardarCsv(csvDeEntradas(entradas), `${base}.csv`);
+}
+
+/**
+ * Planilla modelo. En web baja el .xlsx publicado con la app (public/) y, si no
+ * se puede, lo arma en el momento con el mismo código. En el celular: CSV.
+ */
+export async function descargarPlantilla(formato: 'xlsx' | 'csv' = Platform.OS === 'web' ? 'xlsx' : 'csv'): Promise<void> {
+  if (formato === 'xlsx' && Platform.OS === 'web') {
+    const { NOMBRE_PLANTILLA, plantillaXlsx } = await import('./planillaXlsx');
+    let bytes: Uint8Array | null = null;
+    try {
+      const res = await fetch(`${process.env.EXPO_BASE_URL ?? ''}/${NOMBRE_PLANTILLA}`);
+      const b = res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+      if (b && esArchivoExcel(b)) bytes = b; // no una página de error en HTML
+    } catch { /* se arma abajo */ }
+    downloadOnWeb(bytes ?? plantillaXlsx(), NOMBRE_PLANTILLA, MIME_XLSX);
+    return;
+  }
+  await guardarCsv(csvPlantilla(), 'planilla-modelo-territorios.csv');
 }

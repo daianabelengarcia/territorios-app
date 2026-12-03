@@ -1,12 +1,13 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity,
-  StatusBar, Alert, Platform,
+  StatusBar, Alert, Platform, ScrollView,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path, Circle } from 'react-native-svg';
 import { supabase } from '../lib/supabase';
+import ImportExportModal from '../components/ImportExportModal';
 
 function ArgIcon() {
   return (
@@ -44,6 +45,7 @@ function handleLogout() {
 
 export default function WelcomeScreen() {
   const navigation = useNavigation<any>();
+  const [importVisible, setImportVisible] = useState(false);
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -57,7 +59,7 @@ export default function WelcomeScreen() {
       </View>
 
       {/* Cards */}
-      <View style={styles.cardsSection}>
+      <ScrollView style={styles.cardsSection} contentContainerStyle={styles.cardsContent}>
         <Text style={styles.sectionLabel}>Seleccioná un territorio</Text>
 
         <TouchableOpacity
@@ -105,18 +107,35 @@ export default function WelcomeScreen() {
           <Text style={styles.cardArrow}>›</Text>
         </TouchableOpacity>
 
+        <TouchableOpacity
+          style={styles.card}
+          onPress={() => setImportVisible(true)}
+          activeOpacity={0.85}
+        >
+          <View style={[styles.cardAccent, { backgroundColor: '#B26A00' }]} />
+          <View style={styles.cardContent}>
+            <Text style={styles.cardTitle}>📥  Importar / Exportar planilla</Text>
+            <Text style={styles.cardDesc}>
+              Cargá muchas actividades juntas desde Excel o Google Sheets, o descargalas todas.
+            </Text>
+          </View>
+          <Text style={styles.cardArrow}>›</Text>
+        </TouchableOpacity>
+
         {/* Logout */}
         <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
           <Text style={styles.logoutText}>Cerrar sesión  →</Text>
         </TouchableOpacity>
-      </View>
+      </ScrollView>
 
       {/* Footer */}
       <View style={styles.footer}>
         <Text style={styles.footerText}>
-          Los datos se sincronizan en la nube.{'\n'}Exportalos en formato Excel desde cada pantalla.
+          Los datos se sincronizan en la nube.{'\n'}Exportalos o importalos en Excel desde "Importar / Exportar planilla".
         </Text>
       </View>
+
+      <ImportExportModal visible={importVisible} onClose={() => setImportVisible(false)} />
     </SafeAreaView>
   );
 }
@@ -133,8 +152,8 @@ const styles = StyleSheet.create({
   cardsSection: {
     flex: 1, backgroundColor: COLORS.bg,
     borderTopLeftRadius: 28, borderTopRightRadius: 28,
-    paddingTop: 24, paddingHorizontal: 20,
   },
+  cardsContent: { paddingTop: 24, paddingHorizontal: 20 },
   sectionLabel: {
     fontSize: 11, fontWeight: '700', color: COLORS.muted,
     textTransform: 'uppercase', letterSpacing: 1.5, marginBottom: 14, marginLeft: 4,
