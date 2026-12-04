@@ -5,7 +5,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { GeoFeature, VisitEntry, Category, ARGENTINA_CATEGORIES, CATEGORY_COLORS } from '../types';
+import { GeoFeature, VisitEntry, Category } from '../types';
+import { useCategorias } from '../storage/categories';
+import { colorCategoria } from '../utils/categorias';
 import InteractiveMap, { MapLegendNative } from '../components/InteractiveMap';
 import InfoModal from '../components/InfoModal';
 import ImportExportModal from '../components/ImportExportModal';
@@ -27,6 +29,7 @@ export default function ArgentinaScreen() {
   const [modalVisible, setModalVisible] = useState(false);
   const [selectedFeature, setSelectedFeature] = useState<GeoFeature | null>(null);
   const [importVisible, setImportVisible] = useState(false);
+  const { lista: categorias } = useCategorias();
   const [mapHeight, setMapHeight]     = useState(0);
   const filterScrollRef = useRef<any>(null);
 
@@ -154,8 +157,8 @@ export default function ArgentinaScreen() {
       >
         <Text style={[styles.filterChipText, !activeFilter && styles.filterChipTextActive]}>Todas</Text>
       </TouchableOpacity>
-      {ARGENTINA_CATEGORIES.map(cat => {
-        const col    = CATEGORY_COLORS[cat];
+      {categorias.map(cat => {
+        const col    = colorCategoria(cat);
         const active = activeFilter === cat;
         return (
           <TouchableOpacity
@@ -199,7 +202,7 @@ export default function ArgentinaScreen() {
           <View style={styles.desktopSidePanel}>
             <FilterBar />
             <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 24 }}>
-              <MapLegendNative categories={ARGENTINA_CATEGORIES} />
+              <MapLegendNative categories={categorias} />
               <Text style={styles.hint}>Hacé clic en una provincia del mapa para registrar actividades.</Text>
               {selectedFeature && (
                 <View style={styles.desktopSelectedCard}>
@@ -263,7 +266,7 @@ export default function ArgentinaScreen() {
       </View>
 
       <ScrollView style={styles.bottomScroll} contentContainerStyle={{ paddingBottom: 8 }}>
-        <MapLegendNative categories={ARGENTINA_CATEGORIES} />
+        <MapLegendNative categories={categorias} />
         <Text style={styles.hint}>Tocá una provincia para registrar actividades.</Text>
       </ScrollView>
 

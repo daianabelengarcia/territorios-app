@@ -6,8 +6,11 @@
  * ver scripts/test-import.js.
  */
 import {
-  VisitEntry, MapType, Category, AMBA_CATEGORIES, ARGENTINA_CATEGORIES, getCategoriesForMap,
+  VisitEntry, MapType, Category,
 } from '../types';
+import {
+  categoriasActuales, claveCategoria, limpiarNombreCategoria, problemaNombreCategoria,
+} from './categorias';
 import { GeoItem, PROVINCIA_GEOREF, PARTIDO_GEOREF, DEPARTAMENTOS, LOCALIDADES } from '../data/localidades';
 import { normalizar } from '../data/territorioGeo';
 import argentinaGeoJSON from '../data/argentina-geojson';
@@ -466,6 +469,8 @@ export function leerFilasPlanilla(filas: string[][]): LecturaPlanilla {
       if (!v.provincia && p) v.provincia = esCaba ? 'CABA' : 'Buenos Aires';
       if (!v.departamento && p && !esCaba) v.departamento = p;
     }
+    // Fecha guardada como número de serie de Excel (celda de fecha): se muestra como DD/MM/AAAA
+    v.fecha = normalizarFechaLeida(v.fecha);
     if (CAMPOS.every(c => c === 'id' || !v[c])) continue; // fila vacía
     leidas.push({ linea: r + 1, valores: v });
   }
@@ -484,41 +489,48 @@ export function parsearMapa(s: string): MapType | null | undefined {
   return undefined;
 }
 
-const TODAS_CATEGORIAS: Category[] = [...new Set<Category>([...AMBA_CATEGORIES, ...ARGENTINA_CATEGORIES])];
-const claveCat = (s: string) => compacta(clave(s));
-
 export interface CategoriasLeidas {
   validas: Category[];
-  /** Existen, pero en el otro mapa */
-  deOtroMapa: Category[];
+  /** Nombres que no están en la lista (posibles categorías nuevas) */
   desconocidas: string[];
 }
 
 /**
- * Lee la columna Categoría. Separador oficial " / "; también acepta "," ";" "|"
- * o "/" sin espacios (se rearman los nombres que tienen "/", como "Charlas/Actividades").
+ * Lee la columna Categoría contra la lista compartida. Separador oficial " / ";
+ * también acepta "," ";" "|" o "/" sin espacios entre categorías conocidas
+ * (ej. "Informe/Charlas/Actividades"). Un nombre con "/" que no se reconoce
+ * queda entero como posible categoría nueva (ej. "Charlas/Talleres").
  */
-export function parsearCategorias(s: string, permitidas: Category[]): CategoriasLeidas {
-  const res: CategoriasLeidas = { validas: [], deOtroMapa: [], desconocidas: [] };
-  const tokens = (s ?? '').split(/[\/,;|+\n]/).map(t => t.trim()).filter(Boolean);
-  const porClave = new Map(TODAS_CATEGORIAS.map(c => [claveCat(c), c]));
-  const agregar = (c: Category) => {
-    if (permitidas.includes(c)) { if (!res.validas.includes(c)) res.validas.push(c); }
-    else if (!res.deOtroMapa.includes(c)) res.deOtroMapa.push(c);
-  };
-  for (let i = 0; i < tokens.length; i++) {
-    const par = i + 1 < tokens.length ? porClave.get(claveCat(tokens[i] + '/' + tokens[i + 1])) : undefined;
-    if (par) { agregar(par); i++; continue; }
-    const sola = porClave.get(claveCat(tokens[i]));
-    if (sola) agregar(sola);
-    else res.desconocidas.push(tokens[i]);
+export function parsearCategorias(s: string, lista: Category[] = categoriasActuales()): CategoriasLeidas {
+  const res: CategoriasLeidas = { validas: [], desconocidas: [] };
+  const porClave = new Map(lista.map(c => [claveCategoria(c), c]));
+  const conocida = (t: string) => porClave.get(claveCategoria(t));
+  const agregar = (c: Category) => { if (!res.validas.includes(c)) res.validas.push(c); };
+  const piezas = (s ?? '').split(/\s+\/\s+|[,;|\n]/).map(limpiarNombreCategoria).filter(Boolean);
+  for (const pieza of piezas) {
+    const entera = conocida(pieza);
+    if (entera) { agregar(entera); continue; }
+    // "A/B/C" sin espacios: se prueba armar categorías conocidas (algunas tienen "/")
+    const tokens = pieza.split('/').map(t => t.trim()).filter(Boolean);
+    const halladas: Category[] = [];
+    let todas = tokens.length > 1;
+    for (let i = 0; todas && i < tokens.length; i++) {
+      const par = i + 1 < tokens.length ? conocida(tokens[i] + '/' + tokens[i + 1]) : undefined;
+      if (par) { halladas.push(par); i++; continue; }
+      const sola = conocida(tokens[i]);
+      if (sola) halladas.push(sola); else todas = false;
+    }
+    if (todas) halladas.forEach(agregar);
+    else if (!res.desconocidas.some(d => claveCategoria(d) === claveCategoria(pieza))) res.desconocidas.push(pieza);
   }
   return res;
 }
 
-/** La categoría permitida más parecida a un texto (o null) */
-function categoriaParecida(texto: string, permitidas: Category[]): Category | null {
-  const r = buscar(permitidas.map(c => ({ item: c, claves: [claveCat(c)] })), claveCat(texto), 1);
+const claveCat = (s: string) => compacta(clave(s));
+
+/** La categoría de la lista más parecida a un texto (o null) */
+function categoriaParecida(texto: string, lista: Category[]): Category | null {
+  const r = buscar(lista.map(c => ({ item: c, claves: [claveCat(c)] })), claveCat(texto), 1);
   return r.parecidos[0] ?? null;
 }
 
@@ -550,6 +562,18 @@ export function parsearFecha(s: string): string | null {
   return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
+/**
+ * Si la fecha leída es un número de serie de Excel (ej. "46096" o "46096.5")
+ * o una fecha ISO con hora, la pasa a DD/MM/AAAA; si no, la deja igual.
+ */
+export function normalizarFechaLeida(s: string): string {
+  const t = (s ?? '').trim();
+  // Número de serie ("46096", "46096.5") o fecha ISO de algunas planillas ("2026-03-15T00:00:00")
+  if (!/^\d{5}(\.\d+)?$/.test(t) && !/^\d{4}-\d{2}-\d{2}T/.test(t)) return s;
+  const iso = parsearFecha(t);
+  return iso ? formatearFecha(iso) : s;
+}
+
 /** 'AAAA-MM-DD' -> número de serie de Excel */
 export function fechaASerieExcel(iso: string): number | null {
   const r = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? '');
@@ -578,8 +602,10 @@ export interface Problema {
   tituloOpciones?: string;
   /** Qué cambia al elegir una opción de la lista */
   alElegir?: (item: GeoItem) => Partial<FilaPlanilla>;
-  /** Para categoría: las permitidas en el mapa de destino */
+  /** Para categoría: la lista compartida, para elegir */
   categoriasPermitidas?: Category[];
+  /** Para categoría: nombres que no existen y se pueden crear */
+  categoriasNuevas?: string[];
   /** Grave = error (rojo); si no, "a revisar" (amarillo) */
   grave?: boolean;
 }
@@ -610,6 +636,8 @@ export interface ContextoAnalisis {
   existentes: Map<string, VisitEntry>;
   /** Si es true, se ignora el ID de la fila (ej. ID repetido en el archivo) */
   ignorarId?: boolean;
+  /** Categorías válidas (por defecto, las actuales) */
+  categorias?: Category[];
 }
 
 function etiquetaDestino(d: Destino): string {
@@ -831,12 +859,9 @@ export function analizarFila(raw: FilaPlanilla, idNuevo: string, ctx: ContextoAn
     else if (esPba) {
       if (dep) mapa = AMBA_GEOREF.has(dep[0]) ? 'amba' : 'buenosaires';
       else {
-        // Provincia de Buenos Aires sin partido: va al mapa Argentina si las categorías sirven ahí
-        const c = parsearCategorias(raw.categoria, ARGENTINA_CATEGORIES);
-        if (raw.categoria.trim() && !c.desconocidas.length && !c.deOtroMapa.length) {
-          mapa = 'argentina';
-          avisos.push('Sin partido: se carga en el mapa Argentina (provincia de Buenos Aires).');
-        }
+        // Provincia de Buenos Aires sin partido: va al mapa Argentina (nivel provincia)
+        mapa = 'argentina';
+        avisos.push('Sin partido: se carga en el mapa Argentina (provincia de Buenos Aires).');
       }
     } else mapa = 'argentina';
   }
@@ -912,29 +937,30 @@ export function analizarFila(raw: FilaPlanilla, idNuevo: string, ctx: ContextoAn
     if (lista.length === 1) destino.localidad = loc = lista[0];
   }
 
-  // ── Categorías ──
-  const mapaCats: MapType = mapa ?? (esCaba || esPba ? 'amba' : 'argentina');
-  const permitidas = getCategoriesForMap(mapaCats);
-  const cats = parsearCategorias(raw.categoria, permitidas);
+  // ── Categorías (una sola lista para todos los mapas) ──
+  const lista = ctx.categorias ?? categoriasActuales();
+  const cats = parsearCategorias(raw.categoria, lista);
   if (!raw.categoria.trim()) {
     problemas.push({
-      campo: 'categoria', mensaje: 'Falta la categoría.', sugerencias: [], categoriasPermitidas: permitidas,
+      campo: 'categoria', mensaje: 'Falta la categoría.', sugerencias: [], categoriasPermitidas: lista,
     });
-  } else if (cats.desconocidas.length || cats.deOtroMapa.length) {
-    const malas = [...cats.desconocidas, ...cats.deOtroMapa];
+  } else if (cats.desconocidas.length) {
     const corregidas = [...cats.validas];
-    for (const m of malas) {
-      const p = categoriaParecida(m, permitidas);
+    for (const m of cats.desconocidas) {
+      const p = categoriaParecida(m, lista);
       if (p && !corregidas.includes(p)) corregidas.push(p);
     }
-    const nombreMapa = mapa ? `el mapa ${MAPA_LABEL[mapa]}` : 'este mapa';
+    const nuevas = cats.desconocidas.filter(n => !problemaNombreCategoria(n));
     problemas.push({
       campo: 'categoria',
-      mensaje: `Categoría no válida para ${nombreMapa}: ${malas.map(m => `"${m}"`).join(', ')}.`,
+      mensaje: cats.desconocidas.length === 1
+        ? `La categoría "${cats.desconocidas[0]}" no existe: elegí otra o creala.`
+        : `Las categorías ${cats.desconocidas.map(m => `"${m}"`).join(', ')} no existen: elegí otras o crealas.`,
       sugerencias: corregidas.length > cats.validas.length
         ? [{ etiqueta: corregidas.join(' / '), cambios: { categoria: corregidas.join(' / ') } }]
         : [],
-      categoriasPermitidas: permitidas,
+      categoriasPermitidas: lista,
+      categoriasNuevas: nuevas,
     });
   }
 
@@ -1094,12 +1120,4 @@ export const FILAS_EJEMPLO: FilaPlanilla[] = [
 
 export function csvPlantilla(): string {
   return generarCsv(FILAS_EJEMPLO, CAMPOS_PLANTILLA);
-}
-
-/** Todas las categorías, con los mapas donde valen (para instrucciones) */
-export function categoriasConMapas(): { categoria: Category; mapas: MapType[] }[] {
-  return TODAS_CATEGORIAS.map(c => ({
-    categoria: c,
-    mapas: (['argentina', 'buenosaires', 'amba'] as MapType[]).filter(m => getCategoriesForMap(m).includes(c)),
-  }));
 }

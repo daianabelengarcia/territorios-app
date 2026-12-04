@@ -4,9 +4,9 @@ import {
   FlatList, TextInput, ActivityIndicator, KeyboardAvoidingView, useWindowDimensions,
 } from 'react-native';
 
-import {
-  VisitEntry, MapType, Category, AMBA_CATEGORIES, ARGENTINA_CATEGORIES, CATEGORY_COLORS,
-} from '../types';
+import { VisitEntry, MapType, Category } from '../types';
+import { useCategorias, crearCategoria } from '../storage/categories';
+import { colorCategoria, claveCategoria } from '../utils/categorias';
 import { getAllEntries, saveEntry, generateEntryId } from '../storage/database';
 import {
   FilaPlanilla, AnalisisFila, Problema, analizarFila, avisosRepetidas, idsRepetidos,
@@ -71,16 +71,22 @@ export default function ImportExportModal({ visible, onClose }: Props) {
   const [progreso, setProgreso] = useState({ hechas: 0, total: 0 });
   const [resultado, setResultado] = useState<Resultado | null>(null);
   const cache = useRef(new Map<string, AnalisisFila>());
+  const { lista: categorias } = useCategorias();
+  const listaAnalizada = useRef<Category[]>(categorias);
+  const [filtroCategoria, setFiltroCategoria] = useState<string | null>(null);
+  const [creando, setCreando] = useState<string | null>(null);
 
   // ── Análisis (se recalcula solo la fila que cambia) ─────────────────────────
   const analisis = useMemo(() => {
+    // Si cambió la lista de categorías (se creó una), se vuelve a analizar todo
+    if (listaAnalizada.current !== categorias) { cache.current.clear(); listaAnalizada.current = categorias; }
     const repetidos = idsRepetidos(filas.map(f => f.raw));
     const res = filas.map((f, i) => {
       const ignorarId = repetidos.has(i);
       const k = JSON.stringify([f.raw, f.idNuevo, ignorarId]);
       let a = cache.current.get(k);
       if (!a) {
-        a = analizarFila(f.raw, f.idNuevo, { existentes, ignorarId });
+        a = analizarFila(f.raw, f.idNuevo, { existentes, ignorarId, categorias });
         if (ignorarId) a = { ...a, avisos: [...a.avisos, 'El ID ya aparece en otra fila del archivo: esta se crea como nueva.'] };
         cache.current.set(k, a);
       }
@@ -92,7 +98,7 @@ export default function ImportExportModal({ visible, onClose }: Props) {
       existentes,
     );
     return res.map((a, i) => (rep[i] ? { ...a, avisos: [...a.avisos, rep[i]!] } : a));
-  }, [filas, existentes]);
+  }, [filas, existentes, categorias]);
 
   const cuentas = useMemo(() => {
     const c = { ok: 0, revisar: 0, error: 0, excluidas: 0, avisos: 0 };
@@ -104,17 +110,36 @@ export default function ImportExportModal({ visible, onClose }: Props) {
     return c;
   }, [analisis, filas]);
 
+  /** Categorías que no existen, con cuántas filas (incluidas) las usan */
+  const nuevas = useMemo(() => {
+    const m = new Map<string, { nombre: string; filas: number }>();
+    analisis.forEach((a, i) => {
+      if (filas[i].excluida) return;
+      for (const p of a.problemas) for (const n of p.categoriasNuevas ?? []) {
+        const k = claveCategoria(n);
+        const x = m.get(k) ?? { nombre: n, filas: 0 };
+        x.filas++;
+        m.set(k, x);
+      }
+    });
+    return [...m.entries()].map(([clave, x]) => ({ clave, ...x }));
+  }, [analisis, filas]);
+
+  const usaCategoriaNueva = (a: AnalisisFila, clave: string) =>
+    a.problemas.some(p => (p.categoriasNuevas ?? []).some(n => claveCategoria(n) === clave));
+
   const visibles = useMemo(() => filas
     .map((f, i) => ({ f, a: analisis[i] }))
     .filter(({ f, a }) =>
-      filtro === 'todas' ? true
+      filtroCategoria ? !f.excluida && usaCategoriaNueva(a, filtroCategoria)
+        : filtro === 'todas' ? true
         : filtro === 'ok' ? !f.excluida && a.estado === 'ok'
         : !f.excluida && (a.estado !== 'ok' || a.avisos.length > 0)),
-  [filas, analisis, filtro]);
+  [filas, analisis, filtro, filtroCategoria]);
 
   // ── Acciones ─────────────────────────────────────────────────────────────────
   function reiniciar() {
-    setPaso('inicio'); setError(''); setFilas([]); setResultado(null);
+    setPaso('inicio'); setError(''); setFilas([]); setResultado(null); setFiltroCategoria(null);
     setArchivo(''); setIgnoradas([]); setFiltro('todas'); cache.current.clear();
   }
 
@@ -177,6 +202,20 @@ export default function ImportExportModal({ visible, onClose }: Props) {
     } catch (e: any) {
       setError(e?.message ?? 'No se pudieron cargar tus actividades.');
       setPaso('inicio');
+    }
+  }
+
+  /** Crea una categoría nueva (solo cuando el usuario lo pide): arregla todas las filas que la usan */
+  async function crearCategoriaNueva(nombre: string) {
+    if (creando) return;
+    setError(''); setCreando(claveCategoria(nombre));
+    try {
+      await crearCategoria(nombre);
+      setFiltroCategoria(null);
+    } catch (e: any) {
+      setError(`No se pudo crear la categoría "${nombre}": ${e?.message ?? 'error inesperado'}`);
+    } finally {
+      setCreando(null);
     }
   }
 
@@ -261,6 +300,7 @@ export default function ImportExportModal({ visible, onClose }: Props) {
             <Inicio
               esWeb={esWeb}
               ocupado={ocupado}
+              categorias={categorias}
               onPlantilla={() => conOcupado('plantilla', () => descargarPlantilla())}
               onElegir={elegirArchivo}
               onExportar={exportarTodo}
@@ -287,13 +327,41 @@ export default function ImportExportModal({ visible, onClose }: Props) {
                 {cuentas.avisos > 0 && (
                   <Text style={styles.avisoResumen}>⚠ {cuentas.avisos} fila{cuentas.avisos !== 1 ? 's' : ''} lista{cuentas.avisos !== 1 ? 's' : ''} con avisos (posibles repetidas u otros): se importan igual.</Text>
                 )}
+                {nuevas.length > 0 && (
+                  <View style={styles.nuevasBox}>
+                    <Text style={styles.nuevasTitulo}>
+                      {nuevas.length === 1 ? '1 categoría nueva' : `${nuevas.length} categorías nuevas`}: {nuevas.map(n => n.nombre).join(', ')}
+                    </Text>
+                    {nuevas.map(n => (
+                      <View key={n.clave} style={styles.nuevaFila}>
+                        <Text style={styles.nuevaNombre} numberOfLines={1}>"{n.nombre}" ({n.filas} fila{n.filas !== 1 ? 's' : ''})</Text>
+                        <TouchableOpacity
+                          style={[styles.nuevaBtn, !!creando && { opacity: 0.6 }]}
+                          onPress={() => crearCategoriaNueva(n.nombre)}
+                          disabled={!!creando}
+                        >
+                          {creando === n.clave
+                            ? <ActivityIndicator size="small" color={C.white} />
+                            : <Text style={styles.nuevaBtnText}>Crear</Text>}
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.nuevaBtnSec, filtroCategoria === n.clave && styles.filtroActivo]}
+                          onPress={() => setFiltroCategoria(filtroCategoria === n.clave ? null : n.clave)}
+                        >
+                          <Text style={[styles.nuevaBtnSecText, filtroCategoria === n.clave && styles.filtroTextActivo]}>Revisar</Text>
+                        </TouchableOpacity>
+                      </View>
+                    ))}
+                    <Text style={styles.nuevasNota}>Crear la suma a la lista de todos (en todos los mapas). Revisar muestra esas filas para cambiarlas por una existente.</Text>
+                  </View>
+                )}
                 {ignoradas.length > 0 && (
                   <Text style={styles.avisoResumen}>Columnas que no se usan: {ignoradas.join(', ')}</Text>
                 )}
                 <View style={styles.filtros}>
                   {([['todas', 'Todas'], ['problemas', 'Con problemas o avisos'], ['ok', 'Listas']] as [Filtro, string][]).map(([f, l]) => (
-                    <TouchableOpacity key={f} style={[styles.filtro, filtro === f && styles.filtroActivo]} onPress={() => setFiltro(f)}>
-                      <Text style={[styles.filtroText, filtro === f && styles.filtroTextActivo]}>{l}</Text>
+                    <TouchableOpacity key={f} style={[styles.filtro, !filtroCategoria && filtro === f && styles.filtroActivo]} onPress={() => { setFiltro(f); setFiltroCategoria(null); }}>
+                      <Text style={[styles.filtroText, !filtroCategoria && filtro === f && styles.filtroTextActivo]}>{l}</Text>
                     </TouchableOpacity>
                   ))}
                   {(cuentas.revisar + cuentas.error) > 0 && (
@@ -315,6 +383,9 @@ export default function ImportExportModal({ visible, onClose }: Props) {
                   <TarjetaFila
                     fila={item.f}
                     analisis={item.a}
+                    categorias={categorias}
+                    creando={creando}
+                    onCrearCategoria={crearCategoriaNueva}
                     onCambiar={c => cambiarFila(item.f.key, c)}
                     onExcluir={() => alternarExcluida(item.f.key)}
                   />
@@ -378,8 +449,9 @@ export default function ImportExportModal({ visible, onClose }: Props) {
 }
 
 // ─── Pantalla inicial ─────────────────────────────────────────────────────────
-function Inicio({ esWeb, ocupado, onPlantilla, onElegir, onExportar }: {
+function Inicio({ esWeb, ocupado, categorias, onPlantilla, onElegir, onExportar }: {
   esWeb: boolean;
+  categorias: Category[];
   ocupado: string;
   onPlantilla: () => void;
   onElegir: () => void;
@@ -413,9 +485,8 @@ function Inicio({ esWeb, ocupado, onPlantilla, onElegir, onExportar }: {
         <Text style={styles.pasoTitulo}>2. Completala</Text>
         <Text style={styles.item}>• <Text style={styles.negrita}>Ubicación:</Text> empezá a escribir la ciudad, el barrio o el partido y elegí de la lista. Ej.: "Merlo (Merlo, Buenos Aires)", "Merlo (Junín, San Luis)", "Partido de Merlo (Buenos Aires)", "Palermo (Comuna 14, CABA)", "Provincia de San Luis". Si el lugar no está, elegí el partido o departamento.</Text>
         <Text style={styles.item}>• <Text style={styles.negrita}>Mapa:</Text> dejalo vacío. CABA y los 24 partidos del conurbano van a AMBA; el resto de la provincia de Buenos Aires al mapa Buenos Aires; las demás provincias al mapa Argentina.</Text>
-        <Text style={styles.item}>• <Text style={styles.negrita}>Categoría:</Text> una o varias separadas con " / ". Valen según el mapa:</Text>
-        <CategoriasMapa titulo="AMBA y Buenos Aires" cats={AMBA_CATEGORIES} />
-        <CategoriasMapa titulo="Argentina" cats={ARGENTINA_CATEGORIES} />
+        <Text style={styles.item}>• <Text style={styles.negrita}>Categoría:</Text> una o varias separadas con " / ". Son las mismas en todos los mapas. Si la planilla trae una que no existe, al importar podés crearla.</Text>
+        <CategoriasMapa titulo="Categorías" cats={categorias} />
         <Text style={styles.item}>• <Text style={styles.negrita}>Fecha:</Text> DD/MM/AAAA. Contacto, Organización y Notas: texto libre.</Text>
         <Text style={styles.item}>• <Text style={styles.negrita}>ID:</Text> vacío en las actividades nuevas. Si subís una planilla exportada, las filas con ID actualizan esa actividad.</Text>
         <Text style={styles.item}>• También se aceptan columnas separadas <Text style={styles.negrita}>Provincia</Text>, <Text style={styles.negrita}>Departamento / Partido</Text> y <Text style={styles.negrita}>Localidad / Ciudad</Text> (escritas a mano o de un CSV): la app busca los nombres oficiales y te sugiere los parecidos.</Text>
@@ -450,8 +521,8 @@ function CategoriasMapa({ titulo, cats }: { titulo: string; cats: Category[] }) 
       <Text style={styles.catsTitulo}>{titulo}</Text>
       <View style={styles.chips}>
         {cats.map(c => (
-          <View key={c} style={[styles.chip, { backgroundColor: CATEGORY_COLORS[c].light, borderColor: CATEGORY_COLORS[c].stroke }]}>
-            <Text style={[styles.chipText, { color: CATEGORY_COLORS[c].chip }]}>{c}</Text>
+          <View key={c} style={[styles.chip, { backgroundColor: colorCategoria(c).light, borderColor: colorCategoria(c).stroke }]}>
+            <Text style={[styles.chipText, { color: colorCategoria(c).chip }]}>{c}</Text>
           </View>
         ))}
       </View>
@@ -469,9 +540,12 @@ function Contador({ n, label, color, bg }: { n: number; label: string; color: st
 }
 
 // ─── Tarjeta de una fila ──────────────────────────────────────────────────────
-function TarjetaFila({ fila, analisis, onCambiar, onExcluir }: {
+function TarjetaFila({ fila, analisis, categorias, creando, onCrearCategoria, onCambiar, onExcluir }: {
   fila: FilaEstado;
   analisis: AnalisisFila;
+  categorias: Category[];
+  creando: string | null;
+  onCrearCategoria: (nombre: string) => void;
   onCambiar: (c: Partial<FilaPlanilla>) => void;
   onExcluir: () => void;
 }) {
@@ -509,7 +583,10 @@ function TarjetaFila({ fila, analisis, onCambiar, onExcluir }: {
         )}
 
         {!fila.excluida && analisis.problemas.map((p, i) => (
-          <ArregloProblema key={`${p.campo}-${i}`} problema={p} raw={raw} onCambiar={onCambiar} />
+          <ArregloProblema
+            key={`${p.campo}-${i}`} problema={p} raw={raw} categorias={categorias}
+            creando={creando} onCrearCategoria={onCrearCategoria} onCambiar={onCambiar}
+          />
         ))}
         {!fila.excluida && analisis.avisos.map((t, i) => (
           <Text key={i} style={styles.aviso}>⚠ {t}</Text>
@@ -519,13 +596,16 @@ function TarjetaFila({ fila, analisis, onCambiar, onExcluir }: {
   );
 }
 
-function ArregloProblema({ problema: p, raw, onCambiar }: {
+function ArregloProblema({ problema: p, raw, categorias, creando, onCrearCategoria, onCambiar }: {
   problema: Problema;
   raw: FilaPlanilla;
+  categorias: Category[];
+  creando: string | null;
+  onCrearCategoria: (nombre: string) => void;
   onCambiar: (c: Partial<FilaPlanilla>) => void;
 }) {
   const color = p.grave ? C.err : C.warn;
-  const seleccion = p.categoriasPermitidas ? parsearCategorias(raw.categoria, p.categoriasPermitidas).validas : [];
+  const seleccion = p.categoriasPermitidas ? parsearCategorias(raw.categoria, categorias).validas : [];
 
   return (
     <View style={[styles.problema, { borderLeftColor: color }]}>
@@ -553,11 +633,24 @@ function ArregloProblema({ problema: p, raw, onCambiar }: {
         </View>
       )}
 
+      {(p.categoriasNuevas ?? []).map(n => (
+        <TouchableOpacity
+          key={n}
+          style={[styles.crearCat, !!creando && { opacity: 0.6 }]}
+          onPress={() => onCrearCategoria(n)}
+          disabled={!!creando}
+        >
+          {creando === claveCategoria(n)
+            ? <ActivityIndicator size="small" color={C.white} />
+            : <Text style={styles.crearCatText}>+ Crear categoría "{n}" e importar</Text>}
+        </TouchableOpacity>
+      ))}
+
       {p.categoriasPermitidas && (
         <View style={styles.chips}>
-          {p.categoriasPermitidas.map(c => {
+          {categorias.map(c => {
             const activa = seleccion.includes(c);
-            const cc = CATEGORY_COLORS[c];
+            const cc = colorCategoria(c);
             return (
               <TouchableOpacity
                 key={c}
@@ -684,6 +777,21 @@ const styles = StyleSheet.create({
     marginTop: 6, backgroundColor: C.bg, borderWidth: 1.5, borderColor: C.border, borderRadius: 10,
     paddingHorizontal: 12, paddingVertical: 8, fontSize: 14, color: C.text, maxWidth: 220,
   },
+
+  nuevasBox: { backgroundColor: C.warnBg, borderRadius: 10, padding: 10, marginTop: 8 },
+  nuevasTitulo: { fontSize: 13, fontWeight: '700', color: C.warn, marginBottom: 6 },
+  nuevaFila: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
+  nuevaNombre: { flex: 1, fontSize: 13, color: C.text },
+  nuevaBtn: { backgroundColor: C.primary, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 6, minWidth: 64, alignItems: 'center' },
+  nuevaBtnText: { color: C.white, fontSize: 12, fontWeight: '700' },
+  nuevaBtnSec: { borderWidth: 1.5, borderColor: C.border, backgroundColor: C.white, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 5 },
+  nuevaBtnSecText: { color: C.muted, fontSize: 12, fontWeight: '700' },
+  nuevasNota: { fontSize: 11, color: C.muted },
+  crearCat: {
+    alignSelf: 'flex-start', marginTop: 6, backgroundColor: C.primary, borderRadius: 14,
+    paddingHorizontal: 12, paddingVertical: 6, minWidth: 120, alignItems: 'center',
+  },
+  crearCatText: { color: C.white, fontSize: 12, fontWeight: '700' },
 
   pie: { padding: 12, borderTopWidth: 1, borderTopColor: '#EEF2F8' },
   pieNota: { fontSize: 12, color: C.muted, marginBottom: 6, textAlign: 'center' },

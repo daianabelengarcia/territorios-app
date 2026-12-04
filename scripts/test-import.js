@@ -14,6 +14,8 @@ const I = require('../src/utils/importCsv.ts');
 const U = require('../src/utils/ubicaciones.ts');
 const X = require('../src/utils/xlsx.ts');
 const P = require('../src/utils/planillaXlsx.ts');
+const K = require('../src/utils/categorias.ts');
+const { CATEGORIES, CATEGORY_COLORS } = require('../src/types/index.ts');
 
 let ok = 0, fallas = 0;
 function test(nombre, fn) {
@@ -229,11 +231,14 @@ test('Mapa incompatible: AMBA + Tandil, AMBA + Córdoba, Buenos Aires + CABA, ma
   }
 });
 
-test('provincia de Buenos Aires sin partido', () => {
-  const a = analizar({ provincia: 'Buenos Aires', categoria: 'Visitada con reuniones' });
-  assert.deepStrictEqual([a.estado, a.entrada.mapType, a.entrada.territoryId], ['ok', 'argentina', 'buenos-aires']);
-  const b = analizar({ provincia: 'Buenos Aires', categoria: 'Centros Juveniles' });
-  assert.strictEqual(b.estado, 'revisar');
+test('provincia de Buenos Aires sin partido -> mapa Argentina con aviso', () => {
+  for (const cat of ['Visitada con reuniones', 'Centros Juveniles']) {
+    const a = analizar({ provincia: 'Buenos Aires', categoria: cat });
+    assert.deepStrictEqual([a.estado, a.entrada.mapType, a.entrada.territoryId], ['ok', 'argentina', 'buenos-aires']);
+    assert.ok(a.avisos.some(t => /Sin partido/.test(t)));
+  }
+  // Con Mapa = Buenos Aires o AMBA sí falta el partido
+  const b = analizar({ mapa: 'AMBA', provincia: 'Buenos Aires', categoria: 'Informe' });
   assert.ok(b.problemas.some(p => p.campo === 'departamento' && /Falta el partido/.test(p.mensaje)));
 });
 
@@ -255,14 +260,28 @@ test('categorías: separador " / ", nombres con "/", varias', () => {
   assert.deepStrictEqual(b.entrada.categories, ['Relación político/institucional', 'Visitada con reuniones']);
 });
 
-test('categoría inválida o de otro mapa: a revisar, con la parecida sugerida', () => {
-  const a = analizar({ provincia: 'Córdoba', categoria: 'Centros Juveniles' });
+test('categorías compartidas: cualquiera vale en cualquier mapa', () => {
+  assert.strictEqual(CATEGORIES.length, 9);
+  assert.strictEqual(new Set(CATEGORIES).size, 9);
+  for (const v of [{ provincia: 'Córdoba' }, { provincia: 'CABA' }, { provincia: 'Buenos Aires', departamento: 'Tandil' }]) {
+    const a = destino({ ...v, categoria: 'Centros Juveniles / Visitada con reuniones / Relación político/institucional' });
+    assert.deepStrictEqual(a.entrada.categories, ['Centros Juveniles', 'Visitada con reuniones', 'Relación político/institucional']);
+  }
+});
+
+test('categoría desconocida: a revisar, ofrece crearla y sugiere la parecida', () => {
+  const a = analizar({ provincia: 'Córdoba', categoria: 'Informe / Talleres' });
   assert.strictEqual(a.estado, 'revisar');
-  assert.ok(/no válida para el mapa Argentina/.test(a.problemas[0].mensaje));
-  assert.deepStrictEqual(a.problemas[0].categoriasPermitidas, require('../src/types/index.ts').ARGENTINA_CATEGORIES);
+  const p = a.problemas.find(x => x.campo === 'categoria');
+  assert.deepStrictEqual(p.categoriasNuevas, ['Talleres']);
+  assert.deepStrictEqual(p.categoriasPermitidas, K.categoriasActuales());
+  // Un nombre con "/" que no se reconoce queda entero
+  assert.deepStrictEqual(I.parsearCategorias('Charlas/Talleres').desconocidas, ['Charlas/Talleres']);
+  assert.deepStrictEqual(I.parsearCategorias('Informe/Charlas/Actividades').validas, ['Informe', 'Charlas/Actividades']);
   const b = analizar({ provincia: 'CABA', categoria: 'Relacion politca' });
   assert.strictEqual(b.problemas[0].sugerencias[0].cambios.categoria, 'Relación política');
   assert.strictEqual(analizar({ provincia: 'CABA', categoria: '' }).problemas[0].mensaje, 'Falta la categoría.');
+  assert.strictEqual(analizar({ provincia: 'CABA', categoria: 'informe' }).entrada.categories[0], 'Informe');
 });
 
 test('fechas válidas', () => {
@@ -281,6 +300,22 @@ test('fechas inválidas: a revisar', () => {
   }
   const a = analizar({ provincia: 'Salta', categoria: 'Informe', fecha: '31/02/2026' });
   assert.deepStrictEqual([a.estado, a.problemas[0].campo], ['revisar', 'fecha']);
+});
+
+test('fecha de Excel como número: se muestra DD/MM/AAAA y se guarda AAAA-MM-DD (xlsx y CSV)', () => {
+  assert.strictEqual(I.normalizarFechaLeida('46715'), '24/11/2027');
+  assert.strictEqual(I.normalizarFechaLeida('46347.75'), '21/11/2026');
+  assert.strictEqual(I.normalizarFechaLeida('2026-03-15T00:00:00'), '15/03/2026');
+  assert.strictEqual(I.normalizarFechaLeida('15/03/2026'), '15/03/2026');
+  // Celda numérica con formato de fecha en un .xlsx
+  const bytes = X.escribirXlsx([{ nombre: 'Carga', filas: [['Ubicación', 'Categoría', 'Fecha'], ['CABA', 'Informe', 46715]], columnasFecha: [2] }]);
+  const r = I.leerFilasPlanilla(X.leerXlsx(bytes).filas);
+  assert.strictEqual(r.filas[0].valores.fecha, '24/11/2027');
+  assert.strictEqual(I.analizarFila(r.filas[0].valores, 'x', SIN).entrada.visitDate, '2027-11-24');
+  // Texto numérico en un CSV
+  const c = I.leerPlanilla(csv('Ubicación,Categoría,Fecha', 'CABA,Informe,46347'));
+  assert.strictEqual(c.filas[0].valores.fecha, '21/11/2026');
+  assert.strictEqual(I.analizarFila(c.filas[0].valores, 'x', SIN).entrada.visitDate, '2026-11-21');
 });
 
 console.log('\nUbicación (lista única)');
@@ -458,11 +493,77 @@ test('repetidas: avisa (no bloquea) contra guardadas y dentro del archivo', () =
   assert.strictEqual(av[2], undefined);
 });
 
+console.log('\nCategorías nuevas');
+
+test('buscar sin tildes ni mayúsculas y validar nombres', () => {
+  assert.strictEqual(K.buscarCategoria('  RELACION POLITICA ', CATEGORIES), 'Relación política');
+  assert.strictEqual(K.buscarCategoria('charlas / actividades', CATEGORIES), 'Charlas/Actividades');
+  assert.strictEqual(K.buscarCategoria('Talleres', CATEGORIES), undefined);
+  assert.ok(K.problemaNombreCategoria('a, b'));
+  assert.ok(K.problemaNombreCategoria('a / b'));
+  assert.ok(K.problemaNombreCategoria('   '));
+  assert.strictEqual(K.problemaNombreCategoria('Mesa de gestión'), null);
+});
+
+test('colores: los de base no cambian, los nuevos no se repiten', () => {
+  for (const c of CATEGORIES) assert.deepStrictEqual(K.colorCategoria(c), CATEGORY_COLORS[c]);
+  const usados = Object.values(CATEGORY_COLORS).map(c => c.stroke);
+  const nuevos = [];
+  for (let i = 0; i < 60; i++) {
+    const c = K.elegirColor([...usados, ...nuevos]);
+    assert.ok(/^#[0-9A-F]{6}$/.test(c), c);
+    assert.ok(!usados.includes(c) && !nuevos.includes(c), `repetido ${c}`);
+    nuevos.push(c);
+  }
+  const col = K.coloresDesde('#AD1457');
+  assert.deepStrictEqual([col.stroke, col.chip], ['#AD1457', '#AD1457']);
+  assert.ok(/^#[0-9A-F]{6}$/.test(col.fill) && /^#[0-9A-F]{6}$/.test(col.light));
+});
+
+test('unir con la base: sin repetidas, las de base primero y con su color', () => {
+  const e = K.unirCategorias([
+    { name: 'Informe', color: '#000000' },
+    { name: 'Mesa de gestión', color: '#AD1457' },
+    { name: 'mesa de gestion ', color: '#5D4037' },
+    { name: 'Talleres', color: null },
+  ]);
+  assert.deepStrictEqual(e.lista, [...CATEGORIES, 'Mesa de gestión', 'Talleres']);
+  assert.strictEqual(e.colores['Informe'].stroke, CATEGORY_COLORS['Informe'].stroke);
+  assert.strictEqual(e.colores['Mesa de gestión'].stroke, '#AD1457');
+  assert.notStrictEqual(e.colores['Talleres'].stroke, '#AD1457');
+});
+
+test('crear una categoría arregla todas las filas que la usan', () => {
+  const filas = [
+    fila({ provincia: 'Córdoba', categoria: 'Talleres' }),
+    fila({ provincia: 'CABA', categoria: 'Informe / talleres' }),
+    fila({ provincia: 'Salta', categoria: 'Otra cosa' }),
+  ];
+  const antes = filas.map(f => I.analizarFila(f, 'x', SIN));
+  assert.deepStrictEqual(antes.map(a => a.estado), ['revisar', 'revisar', 'revisar']);
+  let avisos = 0;
+  const desuscribir = K.suscribirCategorias(() => avisos++);
+  const creada = K.agregarCategoria('Talleres', K.elegirColor(K.coloresUsados()));
+  desuscribir();
+  assert.strictEqual(creada, 'Talleres');
+  assert.strictEqual(avisos, 1);
+  assert.strictEqual(K.agregarCategoria('TALLERES', '#000000'), 'Talleres', 'no se duplica');
+  const despues = filas.map(f => I.analizarFila(f, 'x', SIN));
+  assert.deepStrictEqual(despues.map(a => a.estado), ['ok', 'ok', 'revisar']);
+  assert.deepStrictEqual(despues[1].entrada.categories, ['Informe', 'Talleres']);
+  // La planilla modelo armada en el momento ya la trae en el desplegable
+  const listas = X.leerXlsx(P.plantillaXlsx(), 'Listas').filas.slice(1).map(f => f[1]).filter(Boolean);
+  assert.deepStrictEqual(listas, [...CATEGORIES, 'Talleres']);
+  // Recargar desde la base conserva la creada aunque todavía no venga
+  K.establecerCategorias([]);
+  assert.ok(K.categoriasActuales().includes('Talleres'));
+});
+
 console.log('\nPlanilla modelo');
 
 test('el archivo publicado (public/) está al día con el generador', () => {
   const publicado = fs.readFileSync(path.join(__dirname, '..', 'public', P.NOMBRE_PLANTILLA));
-  assert.ok(Buffer.from(P.plantillaXlsx()).equals(publicado), 'correr: node scripts/generate-template.js');
+  assert.ok(Buffer.from(P.plantillaXlsx(CATEGORIES)).equals(publicado), 'correr: node scripts/generate-template.js');
 });
 
 test('modelo .xlsx: hojas, encabezados, validaciones y ejemplos que importan bien', () => {

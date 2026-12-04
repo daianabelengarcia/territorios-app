@@ -6,15 +6,17 @@
  *   node scripts/generate-template.js
  *
  * Volver a correrlo si cambian las listas (scripts/update-localidades.js) o las
- * categorías. scripts/test-import.js verifica que el archivo esté al día.
+ * categorías de base. scripts/test-import.js verifica que el archivo esté al día.
  */
 require('./lib/ts-require');
 const fs = require('fs');
 const path = require('path');
 const { plantillaXlsx, NOMBRE_PLANTILLA } = require('../src/utils/planillaXlsx.ts');
+const { CATEGORIES } = require('../src/types/index.ts');
 
 const destino = path.join(__dirname, '..', 'public', NOMBRE_PLANTILLA);
 fs.mkdirSync(path.dirname(destino), { recursive: true });
-const bytes = plantillaXlsx();
+// Las 9 categorías de base; en la web la app la vuelve a armar con las de la base de datos
+const bytes = plantillaXlsx(CATEGORIES);
 fs.writeFileSync(destino, bytes);
 console.log(`Planilla modelo: ${path.relative(process.cwd(), destino)} (${(bytes.length / 1024).toFixed(0)} KB)`);

@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Platform, TouchableOpacity, Alert } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
 import { supabase } from '../lib/supabase';
+import { cargarCategorias } from '../storage/categories';
 import WelcomeScreen from '../screens/WelcomeScreen';
 import ArgentinaScreen from '../screens/ArgentinaScreen';
 import BuenosAiresScreen from '../screens/BuenosAiresScreen';
@@ -68,6 +69,8 @@ function LogoutButton() {
 
 export default function AppNavigator() {
   const insets = useSafeAreaInsets();
+  // Categorías compartidas (las de base ya están; se suman las creadas por los usuarios)
+  useEffect(() => { cargarCategorias(); }, []);
   // En Android con barra de navegación gestual el inset bottom puede ser 0 o 24+
   // Garantizamos al menos 8 px de padding extra
   const tabBarHeight    = 56 + Math.max(insets.bottom, Platform.OS === 'android' ? 8 : 0);

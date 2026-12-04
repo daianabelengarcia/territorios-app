@@ -4,7 +4,9 @@ import {
   PanResponder, TouchableOpacity, Platform,
 } from 'react-native';
 import Svg, { Path, G, Text as SvgText } from 'react-native-svg';
-import { GeoJSONFeatureCollection, GeoFeature, VisitEntry, Category, CATEGORY_COLORS } from '../types';
+import { GeoJSONFeatureCollection, GeoFeature, VisitEntry, Category } from '../types';
+import { colorCategoria, buscarCategoria } from '../utils/categorias';
+import { useCategorias } from '../storage/categories';
 import { projectFeatureCollection } from '../utils/geoProjection';
 
 const NO_DATA      = { fill: '#D4E4F7', stroke: '#88AACC' };
@@ -24,7 +26,8 @@ interface Props {
 function getFeatureColor(
   id: string,
   entries: Record<string, VisitEntry[]>,
-  activeFilter: Category | null
+  activeFilter: Category | null,
+  categoriasConocidas: Category[],
 ): { fill: string; stroke: string } {
   const list = entries[id] ?? [];
   if (list.length === 0) return NO_DATA;
@@ -32,15 +35,15 @@ function getFeatureColor(
   if (activeFilter) {
     const match = list.filter(e => (e.categories ?? []).includes(activeFilter));
     return match.length > 0
-      ? { fill: CATEGORY_COLORS[activeFilter].fill, stroke: CATEGORY_COLORS[activeFilter].stroke }
+      ? { fill: colorCategoria(activeFilter).fill, stroke: colorCategoria(activeFilter).stroke }
       : FILTERED_OUT;
   }
 
   // Sin filtro: color de la primera categoría VÁLIDA de la entrada más reciente
   const latest = [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-  const firstCat = latest.categories?.find(cat => !!CATEGORY_COLORS[cat]);
+  const firstCat = latest.categories?.find(cat => !!buscarCategoria(cat, categoriasConocidas));
   if (!firstCat) return NO_DATA;
-  const col = CATEGORY_COLORS[firstCat];
+  const col = colorCategoria(firstCat);
   return { fill: col.fill, stroke: col.stroke };
 }
 
@@ -77,6 +80,8 @@ interface VB { x: number; y: number; w: number; h: number }
 export default function InteractiveMap({
   geojson, width, height, entries, activeFilter, onFeaturePress, showLabels = false,
 }: Props) {
+  // Se vuelve a dibujar cuando cambian las categorías (colores de las nuevas)
+  const { lista: categoriasConocidas } = useCategorias();
   const [features, setFeatures] = useState<GeoFeature[]>([]);
   const [loading, setLoading]   = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -401,7 +406,7 @@ export default function InteractiveMap({
     >
       <Svg width={width} height={height} viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`}>
         {features.map((feature, idx) => {
-          const { fill, stroke } = getFeatureColor(feature.id, entries, activeFilter);
+          const { fill, stroke } = getFeatureColor(feature.id, entries, activeFilter, categoriasConocidas);
           return (
             <G key={`${feature.id}-${idx}`}>
               <Path
@@ -476,7 +481,7 @@ export function MapLegendNative({ categories }: LegendProps) {
         <RNText style={styles.legendLabel}>Sin actividades</RNText>
       </View>
       {categories.map(cat => {
-        const col = CATEGORY_COLORS[cat];
+        const col = colorCategoria(cat);
         return (
           <View key={cat} style={styles.legendItem}>
             <View style={[styles.legendSwatch, { backgroundColor: col.fill, borderColor: col.stroke }]} />

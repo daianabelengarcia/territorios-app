@@ -1,47 +1,27 @@
 export type MapType = 'argentina' | 'buenosaires' | 'amba';
 
-// ── Categorías AMBA + Provincia de Buenos Aires ───────────────────────────────
-export type AmbaCategory =
-  | 'Relación política'
-  | 'Relación Institucional'
-  | 'Charlas/Actividades'
-  | 'Centros Juveniles'
-  | 'Aluvión/Periferia'
-  | 'Informe';
+// ── Categorías ────────────────────────────────────────────────────────────────
+// Una sola lista para todos los mapas. Estas son las de base (con color fijo);
+// las que crean los usuarios se guardan en la tabla "categories" de Supabase
+// (ver src/utils/categorias.ts y src/storage/categories.ts).
+export type Category = string;
 
-// ── Categorías Argentina ──────────────────────────────────────────────────────
-export type ArgentinaCategory =
-  | 'Visitada con actividades'
-  | 'Visitada con reuniones'
-  | 'Relación político/institucional'
-  | 'Informe';
+export interface CategoryColors { fill: string; stroke: string; chip: string; light: string }
 
-export type Category = AmbaCategory | ArgentinaCategory;
-
-export const AMBA_CATEGORIES: AmbaCategory[] = [
+export const CATEGORIES: Category[] = [
   'Relación política',
   'Relación Institucional',
   'Charlas/Actividades',
   'Centros Juveniles',
   'Aluvión/Periferia',
   'Informe',
-];
-
-export const ARGENTINA_CATEGORIES: ArgentinaCategory[] = [
   'Visitada con actividades',
   'Visitada con reuniones',
   'Relación político/institucional',
-  'Informe',
 ];
 
-/** Backward compat — usar AMBA_CATEGORIES o ARGENTINA_CATEGORIES cuando sea posible */
-export const CATEGORIES: Category[] = AMBA_CATEGORIES;
-
-export function getCategoriesForMap(mapType: MapType): Category[] {
-  return mapType === 'argentina' ? ARGENTINA_CATEGORIES : AMBA_CATEGORIES;
-}
-
-export const CATEGORY_COLORS: Record<Category, { fill: string; stroke: string; chip: string; light: string }> = {
+/** Colores de las categorías de base (las nuevas se calculan con categorias.ts) */
+export const CATEGORY_COLORS: Record<string, CategoryColors> = {
   'Relación política':               { fill: '#EF9A9A', stroke: '#C62828', chip: '#C62828', light: '#FFEBEE' },
   'Relación Institucional':          { fill: '#64B5F6', stroke: '#1565C0', chip: '#1565C0', light: '#E3F2FD' },
   'Charlas/Actividades':             { fill: '#FFB74D', stroke: '#E65100', chip: '#E65100', light: '#FFF3E0' },

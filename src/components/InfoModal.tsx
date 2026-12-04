@@ -4,7 +4,9 @@ import {
   ScrollView, StyleSheet, Platform, KeyboardAvoidingView, Alert, Image,
   ActivityIndicator, Dimensions,
 } from 'react-native';
-import { VisitEntry, Category, CATEGORY_COLORS, MapType, getCategoriesForMap } from '../types';
+import { VisitEntry, Category, MapType } from '../types';
+import { useCategorias, crearCategoria } from '../storage/categories';
+import { colorCategoria } from '../utils/categorias';
 import { generateEntryId, uploadImage } from '../storage/database';
 import { exportEntryToWord, exportTerritoryToWord } from '../utils/exportToWord';
 import SearchableSelect from './SearchableSelect';
@@ -100,7 +102,7 @@ function EntryCard({
   onOpenLightbox,
 }: { entry: VisitEntry; mapType: MapType; onEdit: () => void; onExportWord: () => void; onOpenLightbox?: (url: string) => void }) {
   const firstCat = entry.categories?.[0];
-  const col = (firstCat && CATEGORY_COLORS[firstCat]) ?? FALLBACK_COL;
+  const col = firstCat ? colorCategoria(firstCat) : FALLBACK_COL;
   // En los mapas de partidos el departamento es el mismo territorio: se muestra solo la localidad
   const mostrarDepto = mapType === 'argentina' || entry.territoryId === 'caba';
   const lugar = [mostrarDepto ? entry.departamento : '', entry.localidad].filter(Boolean).join(' · ');
@@ -111,7 +113,7 @@ function EntryCard({
         <View style={styles.cardTop}>
           <View style={styles.cardChips}>
             {(entry.categories ?? []).slice(0, 3).map(cat => {
-              const c = CATEGORY_COLORS[cat] ?? FALLBACK_COL;
+              const c = colorCategoria(cat);
               return (
                 <View key={cat} style={[styles.chip, { backgroundColor: c.light, borderColor: c.stroke }]}>
                   <Text style={[styles.chipText, { color: c.chip }]}>{cat}</Text>
@@ -161,7 +163,8 @@ function EntryCard({
 export default function InfoModal({
   visible, featureId, featureName, mapType, entries, onSave, onDelete, onClose,
 }: Props) {
-  const availableCategories = getCategoriesForMap(mapType);
+  // Una sola lista de categorías para todos los mapas (incluye las creadas por los usuarios)
+  const { lista: availableCategories } = useCategorias();
   const geo = React.useMemo(() => territorioGeo(mapType, featureId), [mapType, featureId]);
 
   const [view, setView] = useState<'list' | 'form'>('list');
@@ -181,6 +184,10 @@ export default function InfoModal({
 
   // Form fields
   const [selectedCategories, setSelectedCategories] = useState<Category[]>([availableCategories[0]]);
+  const [creandoCategoria, setCreandoCategoria] = useState(false);
+  const [nuevaCategoria, setNuevaCategoria] = useState('');
+  const [errorCategoria, setErrorCategoria] = useState('');
+  const [guardandoCategoria, setGuardandoCategoria] = useState(false);
   const [visitDate, setVisitDate]     = useState('');
   const [contact, setContact]         = useState('');
   const [organization, setOrganization] = useState('');
@@ -216,7 +223,30 @@ export default function InfoModal({
     );
   }
 
+  function cerrarNuevaCategoria() {
+    setCreandoCategoria(false);
+    setNuevaCategoria('');
+    setErrorCategoria('');
+  }
+
+  async function confirmarNuevaCategoria() {
+    if (guardandoCategoria) return;
+    setGuardandoCategoria(true);
+    setErrorCategoria('');
+    try {
+      // Si ya existe (sin importar tildes ni mayúsculas) se elige esa
+      const nombre = await crearCategoria(nuevaCategoria);
+      setSelectedCategories(prev => (prev.includes(nombre) ? prev : [...prev, nombre]));
+      cerrarNuevaCategoria();
+    } catch (e: any) {
+      setErrorCategoria(e?.message ?? 'No se pudo crear la categoría.');
+    } finally {
+      setGuardandoCategoria(false);
+    }
+  }
+
   function openNewForm() {
+    cerrarNuevaCategoria();
     setEditingId(null);
     setSelectedCategories([availableCategories[0]]);
     setVisitDate('');
@@ -230,14 +260,12 @@ export default function InfoModal({
   }
 
   function openEditForm(entry: VisitEntry) {
+    cerrarNuevaCategoria();
     setEditingId(entry.entryId);
     setConfirmingDelete(false);
     setDeleteError('');
-    // Filtrar categorías legacy que ya no existen en el mapa actual
-    const validCats = (entry.categories ?? []).filter(
-      c => availableCategories.includes(c as Category)
-    );
-    setSelectedCategories(validCats);
+    // Las categorías son las mismas en todos los mapas: se conservan todas
+    setSelectedCategories(entry.categories ?? []);
     setVisitDate(fmt(entry.visitDate));
     setContact(entry.contact);
     setOrganization(entry.organization);
@@ -476,8 +504,8 @@ export default function InfoModal({
                 {/* Category chips — multi-select */}
                 <Text style={styles.fieldLabel}>Categoría (podés seleccionar varias)</Text>
                 <View style={styles.catRow}>
-                  {availableCategories.map(cat => {
-                    const col = CATEGORY_COLORS[cat];
+                  {[...availableCategories, ...selectedCategories.filter(c => !availableCategories.includes(c))].map(cat => {
+                    const col = colorCategoria(cat);
                     const active = selectedCategories.includes(cat);
                     return (
                       <TouchableOpacity
@@ -495,7 +523,46 @@ export default function InfoModal({
                       </TouchableOpacity>
                     );
                   })}
+                  {!creandoCategoria && (
+                    <TouchableOpacity
+                      style={[styles.catBtn, styles.catNuevaBtn]}
+                      onPress={() => setCreandoCategoria(true)}
+                    >
+                      <Text style={[styles.catBtnText, { color: C.secondary }]}>+ Nueva categoría</Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
+                {creandoCategoria && (
+                  <View style={styles.catNuevaBox}>
+                    <TextInput
+                      style={[styles.input, { flex: 1, marginBottom: 0 }]}
+                      value={nuevaCategoria}
+                      onChangeText={t => { setNuevaCategoria(t); setErrorCategoria(''); }}
+                      placeholder="Nombre de la categoría nueva"
+                      placeholderTextColor={C.muted}
+                      autoFocus
+                      maxLength={60}
+                      onSubmitEditing={confirmarNuevaCategoria}
+                      returnKeyType="done"
+                    />
+                    <View style={styles.catNuevaAcciones}>
+                      <TouchableOpacity style={styles.catNuevaCancelar} onPress={cerrarNuevaCategoria}>
+                        <Text style={styles.catNuevaCancelarText}>Cancelar</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.catNuevaCrear, (guardandoCategoria || !nuevaCategoria.trim()) && { opacity: 0.5 }]}
+                        onPress={confirmarNuevaCategoria}
+                        disabled={guardandoCategoria || !nuevaCategoria.trim()}
+                      >
+                        {guardandoCategoria
+                          ? <ActivityIndicator size="small" color="#FFF" />
+                          : <Text style={styles.catNuevaCrearText}>Crear</Text>}
+                      </TouchableOpacity>
+                    </View>
+                    {!!errorCategoria && <Text style={styles.catNuevaError}>{errorCategoria}</Text>}
+                    <Text style={styles.catNuevaNota}>La categoría nueva queda disponible para todos y en todos los mapas.</Text>
+                  </View>
+                )}
 
                 {/* Date */}
                 <Text style={styles.fieldLabel}>Fecha</Text>
@@ -776,6 +843,15 @@ const styles = StyleSheet.create({
     backgroundColor: C.white,
   },
   catBtnText: { fontSize: 13, fontWeight: '600' },
+  catNuevaBtn: { borderStyle: 'dashed', borderColor: C.secondary, backgroundColor: C.white },
+  catNuevaBox: { marginTop: 10 },
+  catNuevaAcciones: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 8 },
+  catNuevaCancelar: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 10, backgroundColor: '#EEF2F8' },
+  catNuevaCancelarText: { fontSize: 13, fontWeight: '600', color: C.muted },
+  catNuevaCrear: { paddingHorizontal: 18, paddingVertical: 9, borderRadius: 10, backgroundColor: C.primary, minWidth: 70, alignItems: 'center' },
+  catNuevaCrearText: { fontSize: 13, fontWeight: '700', color: C.white },
+  catNuevaError: { fontSize: 12, color: C.danger, marginTop: 6 },
+  catNuevaNota: { fontSize: 11, color: C.muted, marginTop: 6 },
   input: {
     backgroundColor: C.inputBg,
     borderWidth: 1.5, borderColor: C.border, borderRadius: 10,

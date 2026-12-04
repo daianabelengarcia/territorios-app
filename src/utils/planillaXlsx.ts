@@ -7,10 +7,11 @@
  *   - "Listas" (oculta): ubicaciones, categorías y mapas para los desplegables.
  * La lista de ubicaciones sale de ubicaciones.ts (la misma que usa la importación).
  */
-import { VisitEntry, AMBA_CATEGORIES, ARGENTINA_CATEGORIES } from '../types';
+import { VisitEntry, Category } from '../types';
+import { categoriasActuales } from './categorias';
 import {
   Campo, FilaPlanilla, CAMPOS, CAMPOS_PLANTILLA, TITULO_CAMPO, MAPA_LABEL, FILAS_EJEMPLO,
-  ID_EJEMPLO, filaDeEntrada, parsearFecha, fechaASerieExcel, categoriasConMapas,
+  ID_EJEMPLO, filaDeEntrada, parsearFecha, fechaASerieExcel,
 } from './importCsv';
 import { ubicaciones } from './ubicaciones';
 import { HojaXlsx, CeldaXlsx, ValidacionXlsx, escribirXlsx, letraColumna } from './xlsx';
@@ -27,8 +28,7 @@ const ANCHO: Record<Campo, number> = {
 
 const TITULOS = ['Cómo completarla', 'Cómo importarla'];
 
-function instrucciones(): string[] {
-  const porMapa = (cats: string[]) => cats.join('  |  ');
+function instrucciones(cats: Category[]): string[] {
   return [
     'Planilla de carga de actividades - Territorios',
     '',
@@ -42,10 +42,10 @@ function instrucciones(): string[] {
     '4. Mapa: dejalo vacío y la app lo elige sola. CABA y los 24 partidos del conurbano van al mapa AMBA; '
       + 'el resto de la provincia de Buenos Aires al mapa Buenos Aires; las demás provincias al mapa Argentina. '
       + 'Completalo solo si querés otro mapa (ej. "Argentina" para cargar algo de Buenos Aires a nivel provincia).',
-    '5. Categoría: elegí de la lista. Para poner varias, escribilas separadas con " / " '
-      + '(ej. "Relación política / Informe"); Excel va a avisar que no está en la lista: aceptá igual.',
-    `   Mapas AMBA y Buenos Aires: ${porMapa(AMBA_CATEGORIES)}`,
-    `   Mapa Argentina: ${porMapa(ARGENTINA_CATEGORIES)}`,
+    '5. Categoría: elegí de la lista (las mismas para todos los mapas). Para poner varias, escribilas separadas '
+      + 'con " / " (ej. "Relación política / Informe"); Excel va a avisar que no está en la lista: aceptá igual. '
+      + 'Si escribís una categoría que no existe, al importar la app te ofrece crearla.',
+    `   Categorías: ${cats.join('  |  ')}`,
     '6. Fecha: DD/MM/AAAA (ej. 15/03/2026).',
     '7. Contacto, Organización y Notas: texto libre.',
     '8. ID: dejalo vacío en las actividades nuevas. Las planillas exportadas desde la app traen el ID: '
@@ -61,9 +61,9 @@ function instrucciones(): string[] {
 }
 
 /** Arma las hojas de la planilla con las filas y columnas dadas */
-export function hojasPlanilla(filas: FilaPlanilla[], campos: Campo[]): HojaXlsx[] {
+export function hojasPlanilla(filas: FilaPlanilla[], campos: Campo[], categorias: Category[] = categoriasActuales()): HojaXlsx[] {
   const lista = ubicaciones();
-  const cats = categoriasConMapas().map(c => c.categoria);
+  const cats = categorias;
   const mapas = Object.values(MAPA_LABEL);
   const largoListas = Math.max(lista.length, cats.length, mapas.length) + 1;
   const listas: CeldaXlsx[][] = [['Ubicación', 'Categoría', 'Mapa']];
@@ -108,7 +108,7 @@ export function hojasPlanilla(filas: FilaPlanilla[], campos: Campo[]): HojaXlsx[
     formula1: `Listas!$B$2:$B$${cats.length + 1}`,
     estiloError: 'warning',
     tituloError: 'Categoría',
-    mensajeError: 'No está en la lista. Si son varias categorías separadas con " / " está bien: aceptá.',
+    mensajeError: 'No está en la lista. Si son varias separadas con " / " o una categoría nueva, aceptá: la app te ofrece crearla al importar.',
     tituloAyuda: 'Categoría',
     mensajeAyuda: 'Elegí de la lista. Para varias, separalas con " / ". Ver la hoja Instrucciones.',
   });
@@ -120,7 +120,7 @@ export function hojasPlanilla(filas: FilaPlanilla[], campos: Campo[]): HojaXlsx[
     mensajeError: 'Escribí la fecha como DD/MM/AAAA (ej. 15/03/2026).',
   });
 
-  const textos = instrucciones();
+  const textos = instrucciones(cats);
   return [
     {
       nombre: 'Carga', filas: carga, encabezado: true,
@@ -137,12 +137,12 @@ export function hojasPlanilla(filas: FilaPlanilla[], campos: Campo[]): HojaXlsx[
   ];
 }
 
-/** Planilla modelo (.xlsx) con filas de ejemplo */
-export function plantillaXlsx(): Uint8Array {
-  return escribirXlsx(hojasPlanilla(FILAS_EJEMPLO, CAMPOS_PLANTILLA));
+/** Planilla modelo (.xlsx) con filas de ejemplo y las categorías dadas (por defecto, las actuales) */
+export function plantillaXlsx(categorias?: Category[]): Uint8Array {
+  return escribirXlsx(hojasPlanilla(FILAS_EJEMPLO, CAMPOS_PLANTILLA, categorias));
 }
 
 /** Exportación de actividades (.xlsx), con todas las columnas y los mismos desplegables */
-export function exportacionXlsx(entradas: VisitEntry[]): Uint8Array {
-  return escribirXlsx(hojasPlanilla(entradas.map(filaDeEntrada), CAMPOS));
+export function exportacionXlsx(entradas: VisitEntry[], categorias?: Category[]): Uint8Array {
+  return escribirXlsx(hojasPlanilla(entradas.map(filaDeEntrada), CAMPOS, categorias));
 }

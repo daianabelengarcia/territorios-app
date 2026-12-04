@@ -72,19 +72,24 @@ export async function exportToExcel(
 }
 
 /**
- * Planilla modelo. En web baja el .xlsx publicado con la app (public/) y, si no
- * se puede, lo arma en el momento con el mismo código. En el celular: CSV.
+ * Planilla modelo. En web se arma en el momento con las categorías actuales
+ * (incluye las creadas por los usuarios); si falla, se baja el .xlsx publicado
+ * con la app (public/). En el celular: CSV.
  */
 export async function descargarPlantilla(formato: 'xlsx' | 'csv' = Platform.OS === 'web' ? 'xlsx' : 'csv'): Promise<void> {
   if (formato === 'xlsx' && Platform.OS === 'web') {
     const { NOMBRE_PLANTILLA, plantillaXlsx } = await import('./planillaXlsx');
     let bytes: Uint8Array | null = null;
     try {
+      bytes = plantillaXlsx();
+    } catch (e) {
+      console.warn('No se pudo armar la planilla modelo; se usa la publicada.', e);
       const res = await fetch(`${process.env.EXPO_BASE_URL ?? ''}/${NOMBRE_PLANTILLA}`);
       const b = res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
-      if (b && esArchivoExcel(b)) bytes = b; // no una página de error en HTML
-    } catch { /* se arma abajo */ }
-    downloadOnWeb(bytes ?? plantillaXlsx(), NOMBRE_PLANTILLA, MIME_XLSX);
+      if (!b || !esArchivoExcel(b)) throw new Error('No se pudo descargar la planilla modelo.');
+      bytes = b;
+    }
+    downloadOnWeb(bytes, NOMBRE_PLANTILLA, MIME_XLSX);
     return;
   }
   await guardarCsv(csvPlantilla(), 'planilla-modelo-territorios.csv');
